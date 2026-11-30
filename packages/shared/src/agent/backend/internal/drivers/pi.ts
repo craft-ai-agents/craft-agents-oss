@@ -233,11 +233,13 @@ export const piDriver: ProviderDriver = {
       const supportsImages = typeof m.supportsImages === 'boolean'
         ? m.supportsImages
         : undefined;
-      if (m.contextWindow || supportsImages !== undefined) {
+      const reasoning = typeof m.reasoning === 'boolean' ? m.reasoning : undefined;
+      if (m.contextWindow || supportsImages !== undefined || reasoning !== undefined) {
         return {
           id: m.id,
           ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
           ...(supportsImages !== undefined ? { supportsImages } : {}),
+          ...(reasoning !== undefined ? { reasoning } : {}),
         };
       }
       return m.id;
