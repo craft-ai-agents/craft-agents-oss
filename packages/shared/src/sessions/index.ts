@@ -24,8 +24,8 @@ export type {
 export { SESSION_PERSISTENT_FIELDS } from './types.ts';
 
 // Goals (Claude /goal)
-export { GOAL_CONDITION_MAX_LENGTH, parseGoalCommand, isStopHookFeedback, goalFeedbackReason, nextGoal } from './goal.ts';
-export type { GoalCommand, GoalSignal } from './goal.ts';
+export { GOAL_CONDITION_MAX_LENGTH, parseGoalCommand, isStopHookFeedback, goalFeedbackReason, nextGoal, goalVerdictFromTranscript } from './goal.ts';
+export type { GoalCommand, GoalSignal, GoalVerdict } from './goal.ts';
 
 // Storage functions
 export {

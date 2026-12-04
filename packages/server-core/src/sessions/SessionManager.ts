@@ -77,6 +77,7 @@ import {
   nextGoal,
   type GoalCommand,
   type GoalSignal,
+  type GoalVerdict,
 } from '@craft-agent/shared/sessions'
 import { serializeHeaderCredential, loadWorkspaceSources, loadAllSources, getSourcesBySlugs, isSourceUsable, type LoadedSource, type McpServerConfig, getSourcesNeedingAuth, getSourceCredentialManager, TokenRefreshManager } from '@craft-agent/shared/sources'
 import { buildTaskSessionContext, listTaskSlugs, loadTaskSpec, parseTaskSpec, taskSubtasks, taskYamlPath, uniqueTaskSlug, type TaskSpec } from '@craft-agent/shared/tasks'
@@ -845,6 +846,8 @@ interface ManagedSession {
   goal?: SessionGoal
   // Claude /goal: the /goal command the running turn runs (runtime-only, not persisted)
   goalTurnCommand?: GoalCommand | null
+  // Claude /goal: when the running turn started (runtime-only): its verdict is read from then on
+  goalTurnStartedAt?: number
   // System prompt preset for mini agents ('default' | 'mini')
   systemPromptPreset?: 'default' | 'mini' | string
   // Role/type of the last message (for badge display without loading messages)
@@ -7417,7 +7420,8 @@ export class SessionManager implements ISessionManager {
       // Claude /goal: the SDK runs the loop; mirror its state from this turn on
       managed.goalTurnCommand = agent.supportsGoals ? goalCommand : null
       if (agent.supportsGoals) {
-        this.applyGoalSignal(managed, { type: 'turn_start', command: goalCommand, fromUser: managed.turnFromUser !== false, at: Date.now() })
+        managed.goalTurnStartedAt = Date.now()
+        this.applyGoalSignal(managed, { type: 'turn_start', command: goalCommand, fromUser: managed.turnFromUser !== false, at: managed.goalTurnStartedAt })
       }
 
       sendSpan.mark('chat.starting')
@@ -9095,6 +9099,41 @@ export class SessionManager implements ISessionManager {
     this.sendEvent({ type: 'goal_changed', sessionId: managed.id, goal: next ?? null }, managed.workspace.id)
   }
 
+  /**
+   * Claude /goal: once a turn ends, read what the SDK recorded about the goal (met, judged impossible,
+   * dropped after an error, or nothing: still pursued) and mirror it, with an info row for each end.
+   */
+  private async applyGoalVerdict(managed: ManagedSession): Promise<void> {
+    const goal = managed.goal
+    const command = managed.goalTurnCommand ?? null
+    const since = managed.goalTurnStartedAt
+    if (!goal || goal.status !== 'active' || since === undefined || !managed.agent?.readGoalVerdict) return
+    // A status or clear command's turn runs no check
+    if (command && command.kind !== 'set') return
+    let verdict: GoalVerdict
+    try {
+      verdict = await managed.agent.readGoalVerdict(goal.condition, since)
+    } catch (error) {
+      sessionLog.warn(`Session ${managed.id}: goal verdict unreadable:`, error)
+      return
+    }
+    // A newer turn or command changed the goal meanwhile: it is no longer this verdict's goal
+    if (managed.goal !== goal) return
+    sessionLog.info(`Session ${managed.id}: goal verdict ${verdict.kind}`)
+    this.applyGoalSignal(managed, { type: 'turn_end', command, verdict, at: Date.now() })
+    switch (verdict.kind) {
+      case 'met':
+        this.addGoalInfo(managed, `Goal achieved${goal.iterations > 0 ? ` after ${goal.iterations + 1} checks` : ''}: ${goal.condition}${verdict.reason ? `\n${verdict.reason}` : ''}`)
+        break
+      case 'impossible':
+        this.addGoalInfo(managed, `Goal stopped: the check judged it impossible${verdict.reason ? `: ${verdict.reason}` : ''}`)
+        break
+      case 'cleared':
+        this.addGoalInfo(managed, verdict.message ?? 'Goal cleared by Claude after an error. Set it again to continue.')
+        break
+    }
+  }
+
   /** Claude /goal: a goal check in the transcript (an info row, kept with the session). */
   private addGoalInfo(managed: ManagedSession, content: string): void {
     const timestamp = this.monotonic()
@@ -10211,20 +10250,10 @@ export class SessionManager implements ISessionManager {
         break
 
       case 'complete':
-        // Claude /goal: with a goal active, the SDK ends a turn once its condition is met
+        // Claude /goal: a turn's end alone doesn't mean the goal was met (the SDK skips the check
+        // while background work runs), so apply the verdict the SDK recorded
         if (event.sdkResult && managed.goal?.status === 'active') {
-          this.applyGoalSignal(managed, {
-            type: 'turn_end',
-            command: managed.goalTurnCommand ?? null,
-            outcome: event.sdkResult,
-            backgroundWorkRunning: [...managed.backgroundTaskRegistry.values()].some(task => task.status === 'running'),
-            at: Date.now(),
-          })
-          // (re-read: applyGoalSignal changed it)
-          const goal = managed.goal as SessionGoal | undefined
-          if (goal?.status === 'achieved') {
-            this.addGoalInfo(managed, `Goal achieved${goal.iterations > 0 ? ` after ${goal.iterations + 1} checks` : ''}: ${goal.condition}`)
-          }
+          void this.applyGoalVerdict(managed)
         }
         // Complete event from CraftAgent - accumulate usage from this turn
         // Actual 'complete' sent to renderer comes from the finally block in sendMessage

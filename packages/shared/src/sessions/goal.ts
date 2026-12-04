@@ -4,8 +4,10 @@
  * The Claude Agent SDK runs the goal loop itself: `/goal <condition>` registers a session Stop hook,
  * and after each turn a small model checks the condition. While it is not met the check's reason is
  * fed back to the agent (a synthetic "Stop hook feedback" user message) and the turn goes on; once it
- * is met the turn ends and the SDK clears the goal. The SDK does not report its goal state to an SDK
- * host, so Craft mirrors it from what it does see: the command, the feedback and the turn's result.
+ * is met the turn ends and the SDK clears the goal. The SDK does not stream its goal state to an SDK
+ * host, so Craft mirrors it from what it does see (the command and the feedback) and reads the check's
+ * verdict from the SDK's own session transcript once a turn ends: a turn can end without any check
+ * (e.g. while background work runs), so a turn's end alone never means the goal was met.
  *
  * Everything that depends on the SDK's wording lives here, so an SDK update that changes it only
  * degrades the indicator (check count and reason), never the loop, which stays the SDK's.
@@ -57,6 +59,67 @@ export function goalFeedbackReason(text: string, condition: string): string | nu
   return text.slice(at + marker.length).trim()
 }
 
+/**
+ * What the SDK recorded about a goal during a turn. The SDK writes every check's verdict to its
+ * session transcript (a `goal_status` attachment), including the ones it never streams to the host.
+ */
+export type GoalVerdict =
+  /** The check found the condition met; the SDK cleared the goal. */
+  | { kind: 'met'; reason?: string }
+  /** The check judged the condition impossible; the SDK cleared the goal. */
+  | { kind: 'impossible'; reason?: string }
+  /** The SDK dropped the goal after an unrecoverable error (`message`: its notice). */
+  | { kind: 'cleared'; message?: string }
+  /** No verdict: the check did not run this turn (or found the condition not met), the goal stays. */
+  | { kind: 'pending' }
+
+interface TranscriptGoalStatus {
+  type: 'goal_status'
+  condition?: unknown
+  met?: unknown
+  failed?: unknown
+  /** Bookkeeping rows (goal set, restored or cleared by an error), not a check's verdict */
+  sentinel?: unknown
+  reason?: unknown
+}
+
+/**
+ * The verdict on `condition` in an SDK session transcript (JSONL lines, oldest first) since `since`
+ * (epoch ms): the latest `goal_status` row for it decides. Unparseable or unrelated lines are skipped,
+ * so a format change degrades to `pending` (the goal stays active), never to a false "met".
+ */
+export function goalVerdictFromTranscript(lines: readonly string[], condition: string, since: number): GoalVerdict {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!
+    if (!line.includes('"goal_status"')) continue
+    let row: { type?: unknown; timestamp?: unknown; attachment?: TranscriptGoalStatus }
+    try { row = JSON.parse(line) } catch { continue }
+    const status = row.attachment
+    if (row.type !== 'attachment' || status?.type !== 'goal_status') continue
+    if (typeof status.condition !== 'string' || status.condition.trim() !== condition.trim()) continue
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+    if (!(at >= since)) return { kind: 'pending' }
+    const reason = typeof status.reason === 'string' && status.reason.trim() ? status.reason.trim() : undefined
+    if (status.failed === true) return { kind: 'impossible', ...(reason ? { reason } : {}) }
+    if (status.met !== true) return { kind: 'pending' }
+    if (status.sentinel !== true) return { kind: 'met', ...(reason ? { reason } : {}) }
+    // Cleared by the SDK, not by a check: its notice follows (an informational system row)
+    const message = transcriptNoticeAfter(lines, i)
+    return { kind: 'cleared', ...(message ? { message } : {}) }
+  }
+  return { kind: 'pending' }
+}
+
+function transcriptNoticeAfter(lines: readonly string[], index: number): string | undefined {
+  for (let j = index + 1; j < Math.min(lines.length, index + 4); j++) {
+    try {
+      const row = JSON.parse(lines[j]!) as { type?: unknown; subtype?: unknown; content?: unknown }
+      if (row.type === 'system' && row.subtype === 'informational' && typeof row.content === 'string') return row.content
+    } catch { /* not a row */ }
+  }
+  return undefined
+}
+
 export type GoalSignal =
   /** A turn starts; `command` is the `/goal` command it runs, if any. */
   | { type: 'turn_start'; command: GoalCommand | null; fromUser: boolean; at: number }
@@ -64,11 +127,8 @@ export type GoalSignal =
   | { type: 'feedback'; text: string }
   /** The SDK reported its goal state (null: cleared or met). */
   | { type: 'sdk_state'; goal: { condition: string; iterations: number; lastReason?: string } | null; at: number }
-  /**
-   * A turn ended with the SDK's result. With a goal active the SDK only lets a turn end once the
-   * condition is met, unless background work deferred the check.
-   */
-  | { type: 'turn_end'; command: GoalCommand | null; outcome: 'success' | 'error'; backgroundWorkRunning: boolean; at: number }
+  /** A turn ended; `verdict` is what the SDK recorded about the goal during it (goalVerdictFromTranscript). */
+  | { type: 'turn_end'; command: GoalCommand | null; verdict: GoalVerdict; at: number }
 
 /** The session's goal after a signal (undefined: no goal). Returns the same object when nothing changed. */
 export function nextGoal(goal: SessionGoal | undefined, signal: GoalSignal): SessionGoal | undefined {
@@ -106,8 +166,14 @@ export function nextGoal(goal: SessionGoal | undefined, signal: GoalSignal): Ses
       if (goal?.status !== 'active') return goal
       // A status or clear command's turn runs no check
       if (signal.command && signal.command.kind !== 'set') return goal
-      if (signal.outcome !== 'success' || signal.backgroundWorkRunning) return goal
-      return { ...goal, status: 'achieved', achievedAt: signal.at }
+      switch (signal.verdict.kind) {
+        case 'met': return { ...goal, status: 'achieved', achievedAt: signal.at }
+        // The SDK dropped the goal: it no longer pursues it
+        case 'impossible':
+        case 'cleared': return undefined
+        // No check this turn (or none recorded): the SDK still pursues it
+        case 'pending': return goal
+      }
     }
   }
 }

@@ -21,6 +21,8 @@ import { resolveAuthEnvVars } from '../config/llm-connections.ts';
 import type { McpClientPool } from '../mcp/mcp-pool.ts';
 import { proxyToolName } from '../mcp/proxy-tool-name.ts';
 import { loadPlanFromPath } from '../sessions/storage.ts';
+import type { GoalVerdict } from '../sessions/goal.ts';
+import { readGoalVerdict } from './backend/claude/goal-transcript.ts';
 import { loadProjectById, getProjectAssetsPath, listProjectAssets, getProjectMemoryPath, loadProjectMemory } from '../projects/storage.ts';
 import { DEFAULT_MODEL, isClaudeModel, isAdaptiveThinkingAlwaysOnModel, getDefaultSummarizationModel, getModelContextWindow } from '../config/models.ts';
 import { getCredentialManager } from '../credentials/index.ts';
@@ -464,6 +466,15 @@ export class ClaudeAgent extends BaseAgent {
   protected backendName = 'Claude';
   /** The SDK runs `/goal` (see SDK_SLASH_COMMANDS in chatImpl) */
   readonly supportsGoals = true;
+  /** Where the SDK writes this session's transcript (cwd and config dir of the latest query) */
+  private goalTranscriptCwd: string | null = null;
+  private goalTranscriptConfigDir: string | undefined;
+
+  /** Claude /goal: the SDK's recorded verdict (see backend/claude/goal-transcript.ts) */
+  async readGoalVerdict(condition: string, since: number): Promise<GoalVerdict> {
+    if (!this.sessionId || !this.goalTranscriptCwd) return { kind: 'pending' };
+    return readGoalVerdict({ sessionId: this.sessionId, cwd: this.goalTranscriptCwd, configDir: this.goalTranscriptConfigDir }, condition, since);
+  }
   // The constructor's whole config is the inherited this.config (see ClaudeAgentConfig)
   private currentQuery: Query | null = null;
   private currentQueryAbortController: AbortController | null = null;
@@ -1776,6 +1787,10 @@ export class ClaudeAgent extends BaseAgent {
         // (the model reads SKILL.md files directly, enforced by PrerequisiteManager)
         plugins: [],
       };
+
+      // Claude /goal: the SDK writes the transcript the goal verdict is read from under this cwd
+      this.goalTranscriptCwd = resolvedCwd || process.cwd();
+      this.goalTranscriptConfigDir = options.env?.CLAUDE_CONFIG_DIR;
 
       // Capture the binary path the SDK will actually use (Electron-bundled custom
       // path, CLI/dev-runtime path from getDefaultOptions, or undefined for SDK
