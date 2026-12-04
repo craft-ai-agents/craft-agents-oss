@@ -358,7 +358,8 @@ describe('coding agent profile', () => {
     const prompt = coding()
     for (const text of [
       '## Preview Blocks', 'html-preview', '## Structured Data', 'transform_data', '## Diagrams', 'mermaid_validate',
-      '## Sessions', 'spawn_session', 'get_session_info', 'list_sessions', '## LLM Tool', 'call_llm',
+      '## Sessions', 'spawn_session', 'get_session_info', 'list_sessions', 'send_agent_message', 'set_session_status',
+      'set_session_labels', 'parentSessionId', 'needs-review', '## LLM Tool', 'call_llm',
       '## Pages', 'create_page', DOC_REFS.pages, '## Document Tools', 'markitdown', 'source_test',
     ]) {
       expect(prompt).toContain(text)
@@ -395,7 +396,7 @@ describe('coding agent profile', () => {
 
   it('drops the desktop-workflow sections whose tools the coding profile does not register', () => {
     const prompt = coding()
-    for (const section of ['## Session Self-Management', '## Automations', '## Configuration Documentation', 'update_user_preferences', 'set_session_labels', 'send_agent_message', 'create_task']) {
+    for (const section of ['## Session Self-Management', '## Automations', '## Configuration Documentation', 'update_user_preferences', 'create_task', 'archive_session']) {
       expect(prompt).not.toContain(section)
     }
   })

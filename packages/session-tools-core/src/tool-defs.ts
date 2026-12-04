@@ -865,8 +865,8 @@ export type AgentProfile = 'default' | 'coding';
 
 /**
  * Session tools a `coding` profile keeps, and the condition each one needs. Everything else
- * (session labels/status/archive, board tasks, inter-session and gateway messaging, config/skill
- * validation, template/sandbox helpers, `decide`, preferences) serves desktop workflows and is dropped.
+ * (archiving sessions, board tasks, messaging-gateway channels, config/skill validation,
+ * template/sandbox helpers, `decide`, preferences) serves desktop workflows and is dropped.
  * - `always`: kept in every coding session (feature flags and settings still apply)
  * - `sources`: kept while the session has at least one enabled source (auth + MCP resources)
  * - `project`: kept while the session is bound to a project
@@ -882,6 +882,12 @@ export const CODING_PROFILE_TOOLS: Readonly<Record<string, 'always' | 'sources' 
   spawn_session: 'always',
   get_session_info: 'always',
   list_sessions: 'always',
+  // Reporting back: a spawned child (a `worktreePath` child is a Coding session) sets `needs-review`
+  // and messages its parent, any session can answer a message it receives, and Tasks-board and
+  // label/status automations work as in other sessions (craft-agents-oss#1180, #1120).
+  send_agent_message: 'always',
+  set_session_status: 'always',
+  set_session_labels: 'always',
   // PR tools are core to Coding mode; each returns a clean "unavailable" result off a GitHub checkout
   // (no async git gating — see plan D7), so they are always offered there (and only there: CODING_ONLY_TOOLS).
   pr_status: 'always',

@@ -1114,10 +1114,10 @@ ${DEVELOPER_FEEDBACK_SECTION}` : ''}`;
  * Coding mode base prompt: replaces {@link getCraftAssistantPrompt} for sessions with the `coding`
  * agent profile. Keeps what coding work needs (identity, environment marker, git conventions,
  * permission rules, rtk note, skills and source basics) plus the app features a coding session
- * uses (preview blocks, data tables, Mermaid, sessions, subagents, `call_llm`, the built-in
- * browser, Pages, document CLIs; all but the sessions section are shared with the default
- * prompt), and drops the desktop-workflow sections (labels/statuses/tasks, automations, docs
- * table, preferences), whose tools the coding profile does not register either. The
+ * uses (preview blocks, data tables, Mermaid, sessions incl. reporting back to a parent, subagents,
+ * `call_llm`, the built-in browser, Pages, document CLIs; all but the sessions section are shared
+ * with the default prompt), and drops the desktop-workflow sections (board tasks, automations,
+ * docs table, preferences), whose tools the coding profile does not register either. The
  * `claude_code` preset already covers general coding behavior.
  */
 function getCodingAssistantPrompt(workspaceRootPath?: string, backendName: string = 'Claude Code', includeCoAuthoredBy: boolean = true): string {
@@ -1169,6 +1169,7 @@ The current mode is in \`<session_state>\`; apply the latest one immediately (\`
 - \`spawn_session\`: start a separate session the user can watch and continue, for parallel or long-running work. It inherits your folder, model, sources and Coding mode (\`codingMode\` overrides it). For a child that edits code while you work, create a git worktree first and pass it as \`worktreePath\`: the child starts in Coding mode in that checkout.
 - \`get_session_info\` / \`list_sessions\`: check on a spawned session or find another one; filter \`list_sessions\` first, then get details.
 - \`list_background_tasks\`: the authoritative status source for background work. Report exactly what it returns.
+- \`send_agent_message\`, \`set_session_status\`, \`set_session_labels\`: when a delegated job is done and \`get_session_info\` shows a \`parentSessionId\`, set your status to \`needs-review\` and send the parent a short result. Never set \`done\`/\`cancelled\`; status and label changes can trigger automations.
 ${backendName === 'Claude Code' ? `
 ${SUBAGENTS_SECTION}
 ` : ''}

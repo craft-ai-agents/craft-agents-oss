@@ -126,7 +126,8 @@ describe('session tool filtering helpers', () => {
       const prTools = ['pr_status', 'pr_bind', 'pr_unbind', 'pr_set_auto_merge'];
       expect(names({ profile: 'coding' })).toEqual([
         'SubmitPlan', 'mermaid_validate', 'source_test', 'transform_data', 'send_developer_feedback', 'call_llm', 'spawn_session',
-        'browser_tool', ...pages, ...prTools, 'get_session_info', 'list_sessions', 'list_background_tasks',
+        'browser_tool', 'set_session_labels', 'set_session_status', ...pages, ...prTools, 'get_session_info', 'list_sessions',
+        'list_background_tasks', 'send_agent_message',
       ]);
       expect(names({ profile: 'coding', includeDeveloperFeedback: false })).toEqual(names({ profile: 'coding' }).filter(name => name !== 'send_developer_feedback'));
     });
@@ -149,9 +150,22 @@ describe('session tool filtering helpers', () => {
       expect(withProject).toContain('source_test');
     });
 
+    it('keeps the tools a spawned session reports back with (craft-agents-oss#1180)', () => {
+      // A worktreePath child is a Coding session: it sets needs-review and messages its parent (found
+      // through get_session_info's parentSessionId). Not gated on having a parent: any Coding session
+      // can be messaged and must be able to answer.
+      for (const options of [{}, { hasEnabledSources: true, hasProject: true }]) {
+        const coding = names({ profile: 'coding', ...options });
+        for (const tool of ['get_session_info', 'set_session_status', 'set_session_labels', 'send_agent_message']) {
+          expect(coding).toContain(tool);
+          expect(CODING_PROFILE_TOOLS[tool]).toBe('always');
+        }
+      }
+    });
+
     it('drops desktop-workflow tools even when their own flags are on', () => {
       const coding = names({ profile: 'coding', includeDecide: true, includeBrowser: true, hasEnabledSources: true, hasProject: true });
-      for (const dropped of ['set_session_labels', 'set_session_status', 'archive_session', 'create_task', 'send_agent_message', 'decide', 'update_user_preferences', 'render_template', 'script_sandbox', 'config_validate']) {
+      for (const dropped of ['archive_session', 'create_task', 'list_messaging_channels', 'unbind_messaging_channel', 'decide', 'update_user_preferences', 'render_template', 'script_sandbox', 'config_validate']) {
         expect(coding).not.toContain(dropped);
       }
       expect(coding.every(name => name in CODING_PROFILE_TOOLS)).toBe(true);
