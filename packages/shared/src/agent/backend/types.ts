@@ -556,6 +556,15 @@ export interface AgentBackend {
   /** Whether this backend supports session branching */
   readonly supportsBranching: boolean;
 
+  /** Whether this backend runs the SDK's `/goal` loop (Claude); absent means no */
+  readonly supportsGoals?: boolean;
+
+  /**
+   * Claude /goal: what the SDK recorded about the goal `condition` since `since` (epoch ms), read
+   * once a turn ends. A turn can end without a check, so only a `met` verdict means met.
+   */
+  readGoalVerdict?(condition: string, since: number): Promise<import('../../sessions/goal.ts').GoalVerdict>;
+
   // ============================================================
   // Source Management
   // ============================================================

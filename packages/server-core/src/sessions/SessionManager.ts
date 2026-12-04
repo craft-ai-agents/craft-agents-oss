@@ -38,7 +38,7 @@ import {
   type Workspace,
   type WorkspaceInfo,
 } from '@craft-agent/shared/config'
-import type { ActiveSessionInfo, ContextUsageSnapshot, PermissionRisk, SessionProcessingStatus } from '@craft-agent/core/types'
+import type { ActiveSessionInfo, ContextUsageSnapshot, PermissionRisk, SessionGoal, SessionProcessingStatus } from '@craft-agent/core/types'
 import { loadWorkspaceConfig } from '@craft-agent/shared/workspaces'
 import {
   // Session persistence functions
@@ -73,6 +73,11 @@ import {
   type SessionStatus,
   type SessionHeader,
   pickSessionFields,
+  parseGoalCommand,
+  nextGoal,
+  type GoalCommand,
+  type GoalSignal,
+  type GoalVerdict,
 } from '@craft-agent/shared/sessions'
 import { serializeHeaderCredential, loadWorkspaceSources, loadAllSources, getSourcesBySlugs, isSourceUsable, type LoadedSource, type McpServerConfig, getSourcesNeedingAuth, getSourceCredentialManager, TokenRefreshManager } from '@craft-agent/shared/sources'
 import { buildTaskSessionContext, listTaskSlugs, loadTaskSpec, parseTaskSpec, taskSubtasks, taskYamlPath, uniqueTaskSlug, type TaskSpec } from '@craft-agent/shared/tasks'
@@ -837,6 +842,12 @@ interface ManagedSession {
   boundPrs?: BoundPr[]
   // Coding mode: per-PR monitor state (auto-fix toggle + what it last acted on), keyed by PR id
   prMonitors?: Record<string, PrMonitorState>
+  // Claude /goal: the goal the SDK pursues, mirrored for the UI (see shared/sessions/goal.ts)
+  goal?: SessionGoal
+  // Claude /goal: the /goal command the running turn runs (runtime-only, not persisted)
+  goalTurnCommand?: GoalCommand | null
+  // Claude /goal: when the running turn started (runtime-only): its verdict is read from then on
+  goalTurnStartedAt?: number
   // System prompt preset for mini agents ('default' | 'mini')
   systemPromptPreset?: 'default' | 'mini' | string
   // Role/type of the last message (for badge display without loading messages)
@@ -7005,6 +7016,8 @@ export class SessionManager implements ISessionManager {
     // one exception: that command is what transitions the pending record from
     // awaiting → ready. Any other message remains a safety valve that cancels it.
     const isCompactCommand = /^\/compact(\s|$)/i.test(message.trim())
+    // Claude /goal: an SDK command like /compact (sent as typed, never steered into a running turn)
+    const goalCommand = parseGoalCommand(message)
     if (!isCompactCommand) {
       delete managed.pendingPlanExecution
       await clearStoredPendingPlanExecution(managed.workspace.rootPath, sessionId)
@@ -7045,7 +7058,7 @@ export class SessionManager implements ISessionManager {
       // queued right away, like any queued message, and the model decides in the background whether
       // it corrects the running work and should be steered in (steerQueuedIfDecided). Recording
       // first keeps send order and leaves the queue the single source of truth.
-      const decideDelivery = canSteerTextPayload(attachments, storedAttachments, options) && this.decisionFeatureActive('midTurnMessages')
+      const decideDelivery = !goalCommand && canSteerTextPayload(attachments, storedAttachments, options) && this.decisionFeatureActive('midTurnMessages')
       const behavior = decideDelivery ? 'queue' : configured
 
       // Create user message for UI
@@ -7069,7 +7082,7 @@ export class SessionManager implements ISessionManager {
       // A manual compaction owns the turn: nothing consumes steers, so queue for
       // replay after `complete` instead of steering (OSS #1058). Not an interruption.
       const compactionInFlight = agent?.isCompactionInFlight?.() === true
-      const attemptedSteer = !behindQueuedMessages && shouldAttemptMidStreamSteer(behavior, textOnly, agent)
+      const attemptedSteer = !behindQueuedMessages && !goalCommand && shouldAttemptMidStreamSteer(behavior, textOnly, agent)
       const steered = attemptedSteer && agent
         ? agent.redirect(message, { messageId: userMessage.id })
         : false
@@ -7352,8 +7365,9 @@ export class SessionManager implements ISessionManager {
       // as `turnContext`: the model sees it after the message, in <system-reminder> tags, but it
       // is not part of the stored message nor of the resend after a source activation.
       const turnContext: string[] = []
-      // A /compact turn takes no turn context, so the notice waits for the next real turn.
-      if (managed.wasInterrupted && !isCompactCommand) {
+      // A /compact or /goal turn takes no turn context, so the notice waits for the next real turn.
+      const isSdkCommand = isCompactCommand || !!goalCommand
+      if (managed.wasInterrupted && !isSdkCommand) {
         turnContext.push('<system-reminder>The previous assistant response was interrupted by the user and may be incomplete. Do not repeat or continue the interrupted response unless asked. Focus on the new message above.</system-reminder>')
         managed.wasInterrupted = false
       }
@@ -7396,11 +7410,18 @@ export class SessionManager implements ISessionManager {
       if (suggestionHint) turnContext.push(suggestionHint)
       // A /compact turn takes no context: text around it would become compaction instructions (a
       // task's spec then goes with the next turn).
-      const sessionContext = isCompactCommand ? null : this.takeTaskSessionContext(managed, _isAuthRetry)
+      const sessionContext = isSdkCommand ? null : this.takeTaskSessionContext(managed, _isAuthRetry)
       const chatOptions: ChatOptions = {
         ...(thinkingOverride ? { thinkingOverride } : {}),
         ...(sessionContext ? { sessionContext } : {}),
-        ...(turnContext.length > 0 && !isCompactCommand ? { turnContext: turnContext.join('\n\n') } : {}),
+        ...(turnContext.length > 0 && !isSdkCommand ? { turnContext: turnContext.join('\n\n') } : {}),
+      }
+
+      // Claude /goal: the SDK runs the loop; mirror its state from this turn on
+      managed.goalTurnCommand = agent.supportsGoals ? goalCommand : null
+      if (agent.supportsGoals) {
+        managed.goalTurnStartedAt = Date.now()
+        this.applyGoalSignal(managed, { type: 'turn_start', command: goalCommand, fromUser: managed.turnFromUser !== false, at: managed.goalTurnStartedAt })
       }
 
       sendSpan.mark('chat.starting')
@@ -9068,6 +9089,58 @@ export class SessionManager implements ISessionManager {
     }
   }
 
+  /** Claude /goal: apply a goal signal; on a change, persist it and tell the renderer. */
+  private applyGoalSignal(managed: ManagedSession, signal: GoalSignal): void {
+    const next = nextGoal(managed.goal, signal)
+    if (next === managed.goal) return
+    managed.goal = next
+    sessionLog.info(`Session ${managed.id}: goal ${next ? `${next.status} (${next.iterations} not met)` : 'cleared'}`)
+    this.persistSession(managed)
+    this.sendEvent({ type: 'goal_changed', sessionId: managed.id, goal: next ?? null }, managed.workspace.id)
+  }
+
+  /**
+   * Claude /goal: once a turn ends, read what the SDK recorded about the goal (met, judged impossible,
+   * dropped after an error, or nothing: still pursued) and mirror it, with an info row for each end.
+   */
+  private async applyGoalVerdict(managed: ManagedSession): Promise<void> {
+    const goal = managed.goal
+    const command = managed.goalTurnCommand ?? null
+    const since = managed.goalTurnStartedAt
+    if (!goal || goal.status !== 'active' || since === undefined || !managed.agent?.readGoalVerdict) return
+    // A status or clear command's turn runs no check
+    if (command && command.kind !== 'set') return
+    let verdict: GoalVerdict
+    try {
+      verdict = await managed.agent.readGoalVerdict(goal.condition, since)
+    } catch (error) {
+      sessionLog.warn(`Session ${managed.id}: goal verdict unreadable:`, error)
+      return
+    }
+    // A newer turn or command changed the goal meanwhile: it is no longer this verdict's goal
+    if (managed.goal !== goal) return
+    sessionLog.info(`Session ${managed.id}: goal verdict ${verdict.kind}`)
+    this.applyGoalSignal(managed, { type: 'turn_end', command, verdict, at: Date.now() })
+    switch (verdict.kind) {
+      case 'met':
+        this.addGoalInfo(managed, `Goal achieved${goal.iterations > 0 ? ` after ${goal.iterations + 1} checks` : ''}: ${goal.condition}${verdict.reason ? `\n${verdict.reason}` : ''}`)
+        break
+      case 'impossible':
+        this.addGoalInfo(managed, `Goal stopped: the check judged it impossible${verdict.reason ? `: ${verdict.reason}` : ''}`)
+        break
+      case 'cleared':
+        this.addGoalInfo(managed, verdict.message ?? 'Goal cleared by Claude after an error. Set it again to continue.')
+        break
+    }
+  }
+
+  /** Claude /goal: a goal check in the transcript (an info row, kept with the session). */
+  private addGoalInfo(managed: ManagedSession, content: string): void {
+    const timestamp = this.monotonic()
+    managed.messages.push({ id: generateMessageId(), role: 'info', content, timestamp })
+    this.sendEvent({ type: 'info', sessionId: managed.id, message: content, timestamp }, managed.workspace.id)
+  }
+
   /** Coding mode: PRs pinned to a session (chat-header PR carousel), in addedAt order. */
   getSessionBoundPrs(sessionId: string): BoundPr[] {
     return this.sessions.get(sessionId)?.boundPrs ?? []
@@ -10162,7 +10235,26 @@ export class SessionManager implements ISessionManager {
         sessionLog.info(`Session ${sessionId}: compaction failed, cleared pending plan execution`)
         break
 
+      case 'goal_feedback': {
+        // The goal check found the condition not met yet: the SDK goes on, the transcript shows why
+        const before = managed.goal
+        this.applyGoalSignal(managed, { type: 'feedback', text: event.text })
+        if (managed.goal !== before && managed.goal?.lastReason) {
+          this.addGoalInfo(managed, `Goal not met yet: ${managed.goal.lastReason}`)
+        }
+        break
+      }
+
+      case 'goal_state':
+        this.applyGoalSignal(managed, { type: 'sdk_state', goal: event.goal, at: Date.now() })
+        break
+
       case 'complete':
+        // Claude /goal: a turn's end alone doesn't mean the goal was met (the SDK skips the check
+        // while background work runs), so apply the verdict the SDK recorded
+        if (event.sdkResult && managed.goal?.status === 'active') {
+          void this.applyGoalVerdict(managed)
+        }
         // Complete event from CraftAgent - accumulate usage from this turn
         // Actual 'complete' sent to renderer comes from the finally block in sendMessage
         if (event.usage) {
