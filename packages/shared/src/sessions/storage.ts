@@ -19,6 +19,7 @@ import {
   writeFileSync,
   readdirSync,
   rmSync,
+  renameSync,
   statSync,
   unlinkSync,
 } from 'fs';
@@ -496,15 +497,36 @@ function headerToMetadata(header: SessionHeader, workspaceRootPath: string): Ses
 }
 
 /**
+ * Folder, inside the workspace, that receives deleted sessions when
+ * CRAFT_SESSION_TRASH is enabled.
+ */
+export const SESSION_TRASH_DIRNAME = 'sessions-trash';
+
+function isSessionTrashEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env.CRAFT_SESSION_TRASH;
+  return raw === '1' || raw === 'true';
+}
+
+/**
  * Delete a session and its associated files
- * Deletes session folder and all associated files
+ * Deletes session folder and all associated files.
+ * With CRAFT_SESSION_TRASH=1 the folder is moved to `<workspace>/sessions-trash/`
+ * instead, so a deletion can be undone by moving it back (useful on shared or
+ * headless servers where any connected client can delete a session).
  */
 export function deleteSession(workspaceRootPath: string, sessionId: string): boolean {
   try {
     // Delete session directory (includes session.json, attachments, plans)
     const sessionDir = getSessionPath(workspaceRootPath, sessionId);
     if (existsSync(sessionDir)) {
-      rmSync(sessionDir, { recursive: true });
+      if (isSessionTrashEnabled()) {
+        const trashDir = join(workspaceRootPath, SESSION_TRASH_DIRNAME);
+        mkdirSync(trashDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        renameSync(sessionDir, join(trashDir, `${basename(sessionDir)}__${stamp}`));
+      } else {
+        rmSync(sessionDir, { recursive: true });
+      }
     }
 
     return true;
