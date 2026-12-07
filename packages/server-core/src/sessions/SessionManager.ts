@@ -1403,6 +1403,9 @@ export class SessionManager implements ISessionManager {
    * subprocess can race the resulting `chat` against the still-pending update.
    */
   private agentRefreshLocks: Map<string, Promise<void>> = new Map()
+  // Idle agent release (CRAFT_IDLE_AGENT_RELEASE_MIN): sweep timer and last time each session was seen busy.
+  private idleReleaseTimer: ReturnType<typeof setInterval> | null = null
+  private idleBusySeenAt: Map<string, number> = new Map()
   /**
    * Tail of each session's admission chain: sends to one session are admitted one at a time, each
    * until it is queued, steered or has started its turn (see `sendMessage`).
@@ -2570,6 +2573,7 @@ export class SessionManager implements ISessionManager {
   }
 
   async initialize(): Promise<void> {
+    this.startIdleAgentRelease()
     // Large tool results (decision model, toggle `largeResults`): the process-wide filter keeps the
     // parts the agent's intent needs instead of a summary; it no-ops while the toggle is off.
     setLargeResultFilter(buildLargeResultFilter({ log: (line) => sessionLog.info(line) }))
@@ -10896,8 +10900,56 @@ export class SessionManager implements ISessionManager {
    * Clean up all resources held by the SessionManager.
    * Should be called on app shutdown to prevent resource leaks.
    */
+  /**
+   * Release the agent runtime (CLI subprocess, MCP pool) of sessions idle for longer than
+   * CRAFT_IDLE_AGENT_RELEASE_MIN minutes. With the keep-alive default each session keeps its
+   * subprocess for its whole life; on a long-running server they accumulate (we measured
+   * 38 subprocesses, about 150 MB each). Off unless the variable is set to a positive number.
+   * The agent is recreated lazily on the next message and resumes from its SDK session, exactly
+   * like after a server restart.
+   */
+  private startIdleAgentRelease(): void {
+    const minutes = Number(process.env.CRAFT_IDLE_AGENT_RELEASE_MIN ?? '0')
+    if (!Number.isFinite(minutes) || minutes <= 0 || this.idleReleaseTimer) return
+    const thresholdMs = minutes * 60_000
+    const sweepMs = Math.min(5 * 60_000, thresholdMs)
+    this.idleReleaseTimer = setInterval(() => {
+      void this.releaseIdleAgents(thresholdMs).catch(err =>
+        sessionLog.warn(`[idle-release] sweep failed: ${err instanceof Error ? err.message : err}`))
+    }, sweepMs)
+    this.idleReleaseTimer.unref?.()
+    sessionLog.info(`[idle-release] enabled: agent runtime released after ${minutes} min without activity`)
+  }
+
+  /** One sweep of the idle release. A session is skipped while anything could still need its runtime. */
+  private async releaseIdleAgents(thresholdMs: number): Promise<number> {
+    const now = Date.now()
+    let released = 0
+    for (const managed of this.sessions.values()) {
+      if (!managed.agent) { this.idleBusySeenAt.delete(managed.id); continue }
+      const busy =
+        managed.isProcessing ||
+        managed.agent.isProcessing?.() === true ||
+        (managed.agent as { isCompactionInFlight?: () => boolean }).isCompactionInFlight?.() === true ||
+        managed.messageQueue.length > 0 ||
+        (managed.pendingQueueReplays ?? 0) > 0 ||
+        this.agentRefreshLocks.has(managed.id) ||
+        [...managed.backgroundTaskRegistry.values()].some(t => t.status === 'running')
+      if (busy) { this.idleBusySeenAt.set(managed.id, now); continue }
+      const lastActive = Math.max(managed.lastMessageAt ?? 0, this.idleBusySeenAt.get(managed.id) ?? 0)
+      if (now - lastActive < thresholdMs) continue
+      await this.disposeManagedAgentRuntime(managed, 'idle-release')
+      this.idleBusySeenAt.delete(managed.id)
+      released++
+      sessionLog.info(`[idle-release] released agent runtime for ${managed.id} (idle ${Math.round((now - lastActive) / 60_000)} min)`)
+    }
+    if (released) sessionLog.info(`[idle-release] ${released} agent runtime(s) released`)
+    return released
+  }
+
   cleanup(): void {
     sessionLog.info('Cleaning up resources...')
+    if (this.idleReleaseTimer) { clearInterval(this.idleReleaseTimer); this.idleReleaseTimer = null }
 
     // Stop all ConfigWatchers (file system watchers)
     for (const [path, watcher] of this.configWatchers) {
