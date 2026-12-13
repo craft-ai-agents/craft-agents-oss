@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -29,6 +29,13 @@ import {
   type PageGrantRequestEntry,
   type PageGrantSummary,
 } from '../../../shared/page-bridge'
+import {
+  buildDesignFrameHtml,
+  buildPageDesignHostMessage,
+  parsePageDesignMessage,
+  type PageDesignFrameMessage,
+  type PageDesignHostMessage,
+} from '../../../shared/page-design'
 import { PageGrantRequestDialog } from './PageGrantRequestDialog'
 
 /**
@@ -42,7 +49,8 @@ import { PageGrantRequestDialog } from './PageGrantRequestDialog'
  * - The srcDoc content is rendered EXACTLY as returned by `pages:createLease`
  *   (the lease is bound to that content's digest); nothing is injected.
  *   The lease nonce travels via postMessage `init` after load, and the page
- *   echoes it on every privileged request.
+ *   echoes it on every privileged request. Design mode is the one exception:
+ *   see below.
  * - Every incoming message must come from this frame's contentWindow with an
  *   opaque origin and parse against the strict schema in shared/page-bridge.
  * - Mutating actions (api non-GET) additionally require fresh user activation,
@@ -55,7 +63,34 @@ import { PageGrantRequestDialog } from './PageGrantRequestDialog'
  *   server-side PageActionBroker independently re-validates lease, nonce,
  *   replay, grant, and timeout — this component is the first gate, not the
  *   only one.
+ *
+ * Design mode (`design` prop set): the user annotates the page instead of
+ * using it. The frame is reloaded with the design agent as its first script
+ * (shared/page-design.ts) and these rules are added:
+ * - Still exactly `allow-scripts allow-forms`, also for static pages, which
+ *   need scripts for the agent. Their HTML gets a Content-Security-Policy that
+ *   allows the agent's nonce only, so page scripts and inline handlers stay inert.
+ * - A click in design mode is not consent. Clicks on the page give this window
+ *   user activation, so every request that relies on it is refused while the
+ *   mode is on: mutating actions (`design-mode:` error), grant requests (no
+ *   dialog) and open-url. Activation-free API GETs keep working, so data-driven
+ *   pages still render.
+ * - Live pages get no replacement snapshots, so content does not move under
+ *   the annotations. Leaving the mode reloads the frame with the current one.
+ * - Design messages are accepted from this frame's window only and parsed by
+ *   the strict schema; what they carry is page data to whoever receives it.
  */
+
+/** What design mode needs from the frame, supplied by `usePageDesignSession`. */
+export interface PageFrameDesign {
+  /** Per-render secret the in-frame agent stamps on its messages */
+  token: string
+  /** Static pages: nonce of the one script the frame may run (the agent) */
+  scriptNonce: string
+  onMessage: (message: PageDesignFrameMessage) => void
+  /** Called with a sender while a design frame is mounted, with null when it goes away */
+  onConnect: (post: ((message: PageDesignHostMessage) => void) | null) => void
+}
 
 interface PageFrameProps {
   workspaceId: string
@@ -68,8 +103,13 @@ interface PageFrameProps {
    * replacement snapshots via `data` messages when this prop changes.
    */
   snapshot: PageDataSnapshot | null
+  /** Set while the page is in design mode */
+  design?: PageFrameDesign
   className?: string
 }
+
+/** Design mode runs the agent in every kind of page (see the posture note above). */
+const DESIGN_SANDBOX = 'allow-scripts allow-forms'
 
 function sandboxForKind(kind: PageKind): string {
   return kind === 'static' ? '' : 'allow-scripts allow-forms'
@@ -96,7 +136,7 @@ function descriptorSignature(d: PageActionDescriptor): string {
   return `api:${d.sourceSlug}:${d.method}:${d.pathPattern}`
 }
 
-export function PageFrame({ workspaceId, page, lease, content, snapshot, className }: PageFrameProps) {
+export function PageFrame({ workspaceId, page, lease, content, snapshot, design, className }: PageFrameProps) {
   const { t } = useTranslation()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const snapshotRef = useRef(snapshot)
@@ -105,6 +145,20 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
 
   const pageSlug = page.config.slug
   const kind = page.config.kind
+  const designing = design !== undefined
+  const designToken = design?.token
+  const designNonce = design?.scriptNonce
+
+  const frameContent = useMemo(
+    () =>
+      designToken
+        ? buildDesignFrameHtml(content, {
+            token: designToken,
+            ...(kind === 'static' ? { scriptNonce: designNonce } : {}),
+          })
+        : content,
+    [content, designToken, designNonce, kind],
+  )
 
   // ------------------------------------------------------------------
   // Grants (usable = bound to the rendered digest and not expired).
@@ -162,14 +216,23 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
   }, [usableConfigGrants, postGrants])
 
   // Live pages get replacement snapshots; interactive pages keep their
-  // init-time snapshot (per the kind contract).
+  // init-time snapshot (per the kind contract). Held back in design mode:
+  // leaving it reloads the frame, whose init carries the latest snapshot.
   useEffect(() => {
     const changed = snapshotRef.current !== snapshot
     snapshotRef.current = snapshot
-    if (changed && kind === 'live') {
+    if (changed && kind === 'live' && !designing) {
       postToFrame(buildPageDataMessage(snapshot))
     }
-  }, [snapshot, kind, postToFrame])
+  }, [snapshot, kind, designing, postToFrame])
+
+  // Hand the design session a way to talk to the frame it is annotating.
+  const onDesignConnect = design?.onConnect
+  useEffect(() => {
+    if (!onDesignConnect) return
+    onDesignConnect(message => postToFrame(buildPageDesignHostMessage(message)))
+    return () => onDesignConnect(null)
+  }, [onDesignConnect, postToFrame])
 
   const handleAction = useCallback(
     async (msg: Extract<PageBridgeIncoming, { type: 'action' }>) => {
@@ -184,6 +247,10 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
         return
       }
       const mutating = isMutatingInvocation(msg.invocation)
+      if (mutating && designing) {
+        reject('design-mode: actions are paused while the page is in design mode')
+        return
+      }
       if (mutating && !hasUserActivation()) {
         reject('user-activation-required: mutating actions need a fresh user gesture')
         return
@@ -212,7 +279,7 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
         limiter.finish(msg.requestId)
       }
     },
-    [workspaceId, pageSlug, lease.leaseId, lease.nonce, postToFrame],
+    [workspaceId, pageSlug, lease.leaseId, lease.nonce, designing, postToFrame],
   )
 
   const handleGrantRequest = useCallback(
@@ -226,14 +293,14 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
       )
       // Nothing new to ask (all satisfied or already denied this render), or a
       // dialog is already up: answer with the current state instead of stacking
-      // prompts — the page reconciles by descriptor.
-      if (remaining.length === 0 || pendingRequest !== null) {
+      // prompts — the page reconciles by descriptor. Design mode never prompts.
+      if (remaining.length === 0 || pendingRequest !== null || designing) {
         postToFrame(buildPageGrantsMessage(current))
         return
       }
       setPendingRequest(remaining)
     },
-    [lease.nonce, pendingRequest, postToFrame],
+    [lease.nonce, pendingRequest, designing, postToFrame],
   )
 
   const handleApprove = useCallback(async () => {
@@ -281,6 +348,13 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
       if (!frameWindow || event.source !== frameWindow) return
       // No allow-same-origin → the frame's origin is opaque, serialized 'null'.
       if (event.origin !== 'null') return
+      if (design) {
+        const designMessage = parsePageDesignMessage(event.data, design.token)
+        if (designMessage) {
+          design.onMessage(designMessage)
+          return
+        }
+      }
       const msg = parsePageBridgeMessage(event.data)
       if (!msg) return
 
@@ -297,8 +371,9 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
           }
           break
         case 'open-url':
-          // Only real link-outs: correct nonce, http(s), and a live user gesture.
-          if (msg.nonce === lease.nonce && isSafeExternalUrl(msg.url) && hasUserActivation()) {
+          // Only real link-outs: correct nonce, http(s), and a live user gesture
+          // (which an annotating click is not).
+          if (!design && msg.nonce === lease.nonce && isSafeExternalUrl(msg.url) && hasUserActivation()) {
             void window.electronAPI.openUrl(msg.url)
           }
           break
@@ -309,7 +384,7 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
     }
     window.addEventListener('message', handler)
     return () => window.removeEventListener('message', handler)
-  }, [handleAction, handleGrantRequest, postInit, lease.nonce, workspaceId])
+  }, [handleAction, handleGrantRequest, postInit, lease.nonce, workspaceId, design])
 
   // Abort anything still in flight when the render goes away; the lease
   // release (PageView) invalidates the rest server-side.
@@ -325,11 +400,14 @@ export function PageFrame({ workspaceId, page, lease, content, snapshot, classNa
   return (
     <>
       <iframe
+        // A new element per mode and design session: `sandbox` only applies to a
+        // navigation that starts after it is set, so it must be there before srcDoc.
+        key={designToken ? `design:${designToken}` : 'view'}
         ref={iframeRef}
         title={page.config.name}
-        sandbox={sandboxForKind(kind)}
+        sandbox={designing ? DESIGN_SANDBOX : sandboxForKind(kind)}
         referrerPolicy="no-referrer"
-        srcDoc={content}
+        srcDoc={frameContent}
         onLoad={postInit}
         className={className ?? PAGE_CANVAS_CLASS}
       />

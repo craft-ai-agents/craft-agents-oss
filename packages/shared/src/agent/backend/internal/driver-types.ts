@@ -85,9 +85,18 @@ export interface DriverTestConnectionArgs extends DriverHostRuntimeArgs {
   provider: AgentProvider;
   apiKey: string;
   model: string;
+  /** `model` is the provider's default, not the user's pick: the test may try the provider's next preferred models. */
+  allowModelFallback?: boolean;
   baseUrl?: string;
   connection?: Pick<LlmConnection, 'providerType' | 'piAuthProvider' | 'customEndpoint'>;
   timeoutMs: number;
+}
+
+export interface ConnectionTestResult {
+  success: boolean;
+  error?: string;
+  /** The model the result is about: the one that passed, or the one the error names. */
+  model?: string;
 }
 
 export interface ProviderDriver {
@@ -95,7 +104,7 @@ export interface ProviderDriver {
   initializeHostRuntime?: (args: DriverHostRuntimeArgs) => void;
   fetchModels?: (args: DriverFetchModelsArgs) => Promise<ModelFetchResult>;
   validateStoredConnection?: (args: DriverValidateStoredConnectionArgs) => Promise<StoredConnectionValidationResult>;
-  testConnection?: (args: DriverTestConnectionArgs) => Promise<{ success: boolean; error?: string } | null>;
+  testConnection?: (args: DriverTestConnectionArgs) => Promise<ConnectionTestResult | null>;
   prepareRuntime?: (args: DriverBuildArgs) => void;
   buildRuntime: (args: DriverBuildArgs) => BackendRuntimePayload;
 }

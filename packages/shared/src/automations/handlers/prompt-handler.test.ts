@@ -695,6 +695,30 @@ describe('PromptHandler', () => {
     });
   });
 
+  describe('project passthrough', () => {
+    it('gives every prompt of the matcher its project, and none to other matchers', async () => {
+      const onPromptsReady = jest.fn();
+      const configProvider = createMockConfigProvider({
+        LabelAdd: [{
+          projectId: 'proj_1a2b3c4d',
+          actions: [{ type: 'prompt', prompt: 'First' }, { type: 'prompt', prompt: 'Second' }],
+        }, {
+          actions: [{ type: 'prompt', prompt: 'No project' }],
+        }],
+      });
+
+      const handler = new PromptHandler(createOptions({ onPromptsReady }), configProvider);
+      handler.subscribe(bus);
+      await bus.emit('LabelAdd', { workspaceId: 'test-workspace', timestamp: Date.now(), label: 'test' });
+
+      const prompts: PendingPrompt[] = onPromptsReady.mock.calls[0]![0];
+      expect(prompts.map(p => p.projectId)).toEqual(['proj_1a2b3c4d', 'proj_1a2b3c4d', undefined]);
+      expect('projectId' in prompts[2]!).toBe(false);
+
+      handler.dispose();
+    });
+  });
+
   describe('dispose', () => {
     it('should unsubscribe from the event bus', () => {
       const configProvider = createMockConfigProvider();

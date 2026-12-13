@@ -104,6 +104,17 @@ describe('getDefaultModelForConnection', () => {
     }
   })
 
+  // craft-agents-oss#1191: the Google default was gemini-2.5-flash, shut down on 2026-12-01,
+  // so the setup test failed with "Model not found".
+  it('Google AI Studio starts on a current Gemini model and never lists the shut-down 2.5 Flash/Pro', () => {
+    const ids = getDefaultModelsForConnection('pi', 'google').map(m => typeof m === 'string' ? m : m.id)
+    expect(getDefaultModelForConnection('pi', 'google')).toBe('pi/gemini-4-hydrogen')
+    expect(ids.slice(0, 3)).toEqual(['pi/gemini-4-hydrogen', 'pi/gemini-4-carbon', 'pi/gemini-4-neon'])
+    expect(ids).not.toContain('pi/gemini-2.5-flash')
+    expect(ids).not.toContain('pi/gemini-2.5-pro')
+    expect(getMiniModel({ providerType: 'pi', piAuthProvider: 'google', models: ids })).toBe('pi/gemini-3.5-flash-lite')
+  })
+
   it('Pi openai default is in its own model list', () => {
     const defaultModel = getDefaultModelForConnection('pi', 'openai')
     const models = getDefaultModelsForConnection('pi', 'openai')
@@ -640,7 +651,7 @@ describe('getMiniModel', () => {
   })
 
   it('keeps the keyword search (whole tokens: "gemini" is not "mini") for other providers and Anthropic connections', () => {
-    expect(getMiniModel({ providerType: 'pi', piAuthProvider: 'google', models: ['pi/gemini-2.5-pro', 'pi/gemini-2.5-flash'] })).toBe('pi/gemini-2.5-flash')
+    expect(getMiniModel({ providerType: 'pi', piAuthProvider: 'openrouter', models: ['pi/google/gemini-4-carbon', 'pi/google/gemini-3.8-flash'] })).toBe('pi/google/gemini-3.8-flash')
     expect(getMiniModel({ providerType: 'anthropic', models: ['claude-opus-5-5', 'claude-haiku-5-5', 'claude-haiku-4-5-20251001'] })).toBe('claude-haiku-5-5')
   })
 

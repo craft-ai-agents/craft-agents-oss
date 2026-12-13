@@ -35,6 +35,7 @@ export const LOCAL_ONLY_CHANNELS = new Set<string>([
   RPC_CHANNELS.window.CONFIRM_CLOSE,
   RPC_CHANNELS.window.CANCEL_CLOSE,
   RPC_CHANNELS.window.SET_TRAFFIC_LIGHTS,
+  RPC_CHANNELS.window.CAPTURE_REGION,
   RPC_CHANNELS.window.FOCUS_STATE,
   RPC_CHANNELS.window.GET_FOCUS_STATE,
 
@@ -425,6 +426,7 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   RPC_CHANNELS.automations.GET,
   RPC_CHANNELS.automations.TEST,
   RPC_CHANNELS.automations.SET_ENABLED,
+  RPC_CHANNELS.automations.SET_PROJECT,
   RPC_CHANNELS.automations.DUPLICATE,
   RPC_CHANNELS.automations.DELETE,
   RPC_CHANNELS.automations.GET_HISTORY,
@@ -472,7 +474,11 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   // a no-op unless that host injected a capturer (Electron main).
   RPC_CHANNELS.pages.GET_THUMBNAIL,
   RPC_CHANNELS.pages.REGENERATE_THUMBNAIL,
+  // Groups: pages/groups.json lives in the workspace folder.
+  RPC_CHANNELS.pages.GET_GROUPS,
+  RPC_CHANNELS.pages.GROUP_COMMAND,
   RPC_CHANNELS.pages.CHANGED,
+  RPC_CHANNELS.pages.GROUPS_CHANGED,
 
   // git — workspace filesystem
   RPC_CHANNELS.git.GET_BRANCH,

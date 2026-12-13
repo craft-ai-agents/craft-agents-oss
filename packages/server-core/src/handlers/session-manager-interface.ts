@@ -385,6 +385,12 @@ export interface ExecutePromptAutomationInput {
   workspaceRootPath: string
   prompt: string
   labels?: string[]
+  /**
+   * Project of the automation (`AutomationMatcher.projectId`). The session joins it and
+   * starts in its working directory; a project that no longer exists is skipped with a
+   * warning, so the run still happens.
+   */
+  projectId?: string
   permissionMode?: PermissionMode
   mentions?: string[]
   llmConnection?: string

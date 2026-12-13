@@ -160,8 +160,16 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
         }
         // Only set default models when using standard Pi provider AND user didn't pick explicit models
         if (!hasConfiguredBaseUrl && !setup.models?.length) {
-          updates.models = getDefaultModelsForConnection('pi', setup.piAuthProvider)
-          updates.defaultModel = getDefaultModelForConnection('pi', setup.piAuthProvider)
+          const providerModels = getDefaultModelsForConnection('pi', setup.piAuthProvider)
+          updates.models = providerModels
+          // The setup test moves on from the provider's first model when the key can't use it
+          // (TestLlmConnectionResult.model); the default it settled on stays when listed.
+          const requestedDefault = setup.defaultModel
+            ? (setup.defaultModel.startsWith('pi/') ? setup.defaultModel : `pi/${setup.defaultModel}`)
+            : undefined
+          updates.defaultModel = requestedDefault && providerModels.some(m => (typeof m === 'string' ? m : m.id) === requestedDefault)
+            ? requestedDefault
+            : getDefaultModelForConnection('pi', setup.piAuthProvider)
           updates.modelSelectionMode ??= 'automaticallySyncedFromProvider'
         }
       }
@@ -357,14 +365,17 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
     deps.platform.logger?.info(`[testLlmConnectionSetup] Testing: provider=${provider}${piAuthProvider ? ` piAuth=${piAuthProvider}` : ''}${baseUrl ? ` baseUrl=${baseUrl}` : ''} hasCustomEndpoint=${!!customEndpoint} hintProvider=${hint.providerType}`)
 
     const startedAt = Date.now()
+    const testModel = model || getDefaultModelForConnection(provider, piAuthProvider)
     try {
-      const testModel = model || getDefaultModelForConnection(provider, piAuthProvider)
       deps.platform.logger?.info(`[testLlmConnectionSetup] Resolved model: ${testModel}`)
       const result = await testBackendConnection({
         provider,
         apiKey: trimmedKey,
         allowEmptyApiKey,
         model: testModel,
+        // No model from the user: the provider's default is ours to replace when the key
+        // can't use it (craft-agents-oss#1191).
+        allowModelFallback: !model,
         baseUrl,
         timeoutMs: 45000,
         hostRuntime: buildBackendHostRuntimeContext(deps.platform),
@@ -375,15 +386,17 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
       if (!result.success) {
         deps.platform.logger?.info(`[testLlmConnectionSetup] Elapsed: ${elapsed}ms, success=false`)
         deps.platform.logger?.info(`[testLlmConnectionSetup] Raw error: ${(result.error || '').slice(0, 1000)}`)
-        return { success: false, error: parseTestConnectionError(result.error || 'Unknown error') }
+        return { success: false, error: parseTestConnectionError(result.error || 'Unknown error', { model: result.model ?? testModel }) }
       }
-      deps.platform.logger?.info(`[testLlmConnectionSetup] Elapsed: ${elapsed}ms, success=true`)
-      return { success: true }
+      deps.platform.logger?.info(`[testLlmConnectionSetup] Elapsed: ${elapsed}ms, success=true${result.model ? ` model=${result.model}` : ''}`)
+      return result.model && result.model !== testModel
+        ? { success: true, model: result.model }
+        : { success: true }
     } catch (error) {
       const elapsed = Date.now() - startedAt
       const msg = error instanceof Error ? error.message : String(error)
       deps.platform.logger?.info(`[testLlmConnectionSetup] Elapsed: ${elapsed}ms, threw: ${msg.slice(0, 1000)}`)
-      return { success: false, error: parseTestConnectionError(msg) }
+      return { success: false, error: parseTestConnectionError(msg, { model: testModel }) }
     }
   })
 

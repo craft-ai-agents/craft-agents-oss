@@ -94,6 +94,8 @@ export const RPC_CHANNELS = {
     CONFIRM_CLOSE: 'window:confirmClose',
     CANCEL_CLOSE: 'window:cancelClose',
     SET_TRAFFIC_LIGHTS: 'window:setTrafficLights',
+    /** PNG of a region of the calling window (desktop only; see apps/electron shared/window-capture.ts) */
+    CAPTURE_REGION: 'window:captureRegion',
     FOCUS_STATE: 'window:focusState',
     GET_FOCUS_STATE: 'window:getFocusState',
   },
@@ -424,6 +426,7 @@ export const RPC_CHANNELS = {
     GET: 'automations:get',
     TEST: 'automations:test',
     SET_ENABLED: 'automations:setEnabled',
+    SET_PROJECT: 'automations:setProject',
     DUPLICATE: 'automations:duplicate',
     DELETE: 'automations:delete',
     GET_HISTORY: 'automations:getHistory',
@@ -470,7 +473,10 @@ export const RPC_CHANNELS = {
     PUBLISH_CLAUDE_ARTIFACT: 'pages:publishClaudeArtifact',
     GET_THUMBNAIL: 'pages:getThumbnail',
     REGENERATE_THUMBNAIL: 'pages:regenerateThumbnail',
+    GET_GROUPS: 'pages:getGroups',
+    GROUP_COMMAND: 'pages:groupCommand',
     CHANGED: 'pages:changed',
+    GROUPS_CHANGED: 'pages:groupsChanged',
   },
   messaging: {
     // WhatsApp subprocess → Gateway (subprocess invokes on server)

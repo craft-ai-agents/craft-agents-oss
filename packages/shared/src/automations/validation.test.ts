@@ -2,9 +2,14 @@
  * Tests for validation.ts
  */
 
-import { describe, it, expect } from 'bun:test';
-import { validateAutomationsConfig, validateAutomationsContent } from './validation.ts';
+import { describe, it, expect, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { validateAutomations, validateAutomationsConfig, validateAutomationsContent } from './validation.ts';
 import { AutomationsConfigSchema, PromptActionSchema } from './schemas.ts';
+import { resolveAutomationsConfigPath } from './resolve-config-path.ts';
+import { createProject } from '../projects/storage.ts';
 
 describe('validation', () => {
   describe('validateAutomationsConfig', () => {
@@ -416,6 +421,62 @@ describe('validation', () => {
         expect(result.data.automations['SessionStatusChange']).toBeDefined();
         expect(result.data.automations['TodoStateChange']).toBeUndefined();
       }
+    });
+  });
+
+  describe('projectId', () => {
+    const tempDirs: string[] = [];
+    afterEach(() => {
+      for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** A workspace with project "Alpha" and one automation whose `projectId` is given by `pick`. */
+    function workspaceWithAutomation(pick: (project: { id: string; slug: string }) => string) {
+      const root = mkdtempSync(join(tmpdir(), 'automations-project-'));
+      tempDirs.push(root);
+      const project = createProject(root, { name: 'Alpha' });
+      writeFileSync(resolveAutomationsConfigPath(root), JSON.stringify({
+        automations: {
+          LabelAdd: [{ projectId: pick(project), actions: [{ type: 'prompt', prompt: 'Triage' }] }],
+        },
+      }));
+      return { root, project };
+    }
+
+    it('keeps a trimmed project id and rejects an empty one', () => {
+      const ok = AutomationsConfigSchema.safeParse({
+        automations: { LabelAdd: [{ projectId: ' proj_1a2b3c4d ', actions: [{ type: 'prompt', prompt: 'x' }] }] },
+      });
+      expect(ok.success).toBe(true);
+      if (ok.success) expect(ok.data.automations['LabelAdd']![0]!.projectId).toBe('proj_1a2b3c4d');
+
+      const empty = validateAutomationsConfig({
+        automations: { LabelAdd: [{ projectId: '  ', actions: [{ type: 'prompt', prompt: 'x' }] }] },
+      });
+      expect(empty.valid).toBe(false);
+    });
+
+    it('accepts the id of a project in the workspace', () => {
+      const result = validateAutomations(workspaceWithAutomation(project => project.id).root);
+      expect(result.valid).toBe(true);
+      expect(result.warnings.filter(w => w.path.endsWith('.projectId'))).toEqual([]);
+    });
+
+    it('warns about a project that does not exist, and names the id when given the slug', () => {
+      const unknown = validateAutomations(workspaceWithAutomation(() => 'proj_00000000').root);
+      expect(unknown.valid).toBe(true);
+      expect(unknown.warnings).toContainEqual(expect.objectContaining({
+        path: 'automations.LabelAdd[0].projectId',
+        severity: 'warning',
+        suggestion: expect.stringContaining('proj_'),
+      }));
+
+      const { root, project } = workspaceWithAutomation(project => project.slug);
+      const bySlug = validateAutomations(root);
+      expect(bySlug.warnings).toContainEqual(expect.objectContaining({
+        path: 'automations.LabelAdd[0].projectId',
+        suggestion: expect.stringContaining(project.id),
+      }));
     });
   });
 });

@@ -54,10 +54,42 @@ async function withAutomationMatcher(workspaceId: string, eventName: string, mat
   })
 }
 
+/**
+ * Remove a deleted project from every automation that names it, so their runs stop
+ * pointing at nothing. Edits the raw JSON (every other field stays as written) under the
+ * same per-workspace lock as the automation RPCs. A missing or unparsable automations.json
+ * is left alone. Returns how many automations changed.
+ */
+export async function unbindProjectFromAutomations(workspaceRootPath: string, projectId: string): Promise<number> {
+  return withConfigMutex(workspaceRootPath, async () => {
+    const { resolveAutomationsConfigPath } = await import('@craft-agent/shared/automations/resolve-config-path')
+    const configPath = resolveAutomationsConfigPath(workspaceRootPath)
+    let config: AutomationsConfigJson
+    try {
+      config = JSON.parse(await readFile(configPath, 'utf-8'))
+    } catch {
+      return 0
+    }
+    let changed = 0
+    for (const matchers of Object.values(config.automations ?? {})) {
+      if (!Array.isArray(matchers)) continue
+      for (const matcher of matchers) {
+        if (matcher && typeof matcher === 'object' && matcher.projectId === projectId) {
+          delete matcher.projectId
+          changed++
+        }
+      }
+    }
+    if (changed > 0) await writeFile(configPath, JSON.stringify(config, null, 2) + '\n', 'utf-8')
+    return changed
+  })
+}
+
 export const HANDLED_CHANNELS = [
   RPC_CHANNELS.automations.GET,
   RPC_CHANNELS.automations.TEST,
   RPC_CHANNELS.automations.SET_ENABLED,
+  RPC_CHANNELS.automations.SET_PROJECT,
   RPC_CHANNELS.automations.DUPLICATE,
   RPC_CHANNELS.automations.DELETE,
   RPC_CHANNELS.automations.GET_HISTORY,
@@ -207,6 +239,7 @@ export function registerAutomationsHandlers(server: RpcServer, deps: HandlerDeps
           workspaceRootPath: workspace.rootPath,
           prompt: action.prompt,
           labels: payload.labels,
+          projectId: payload.projectId,
           permissionMode: payload.permissionMode,
           mentions: references.mentions,
           llmConnection: action.llmConnection,
@@ -265,6 +298,25 @@ export function registerAutomationsHandlers(server: RpcServer, deps: HandlerDeps
         delete matchers[idx].enabled
       } else {
         matchers[idx].enabled = false
+      }
+    })
+  })
+
+  // Put an automation's sessions in a project (`null` takes it out of its project)
+  server.handle(RPC_CHANNELS.automations.SET_PROJECT, async (_ctx, workspaceId: string, eventName: string, matcherIndex: number, projectId: string | null) => {
+    // Anything but an id or null would be written as is, and fail the automation's validation
+    if (projectId !== null && (typeof projectId !== 'string' || !projectId.trim())) throw new Error('Invalid project id')
+    if (projectId) {
+      const workspace = getWorkspaceByNameOrId(workspaceId)
+      if (!workspace) throw new Error('Workspace not found')
+      const { loadProjectById } = await import('@craft-agent/shared/projects')
+      if (!loadProjectById(workspace.rootPath, projectId)) throw new Error(`Project not found: ${projectId}`)
+    }
+    await withAutomationMatcher(workspaceId, eventName, matcherIndex, (matchers, idx) => {
+      if (projectId) {
+        matchers[idx].projectId = projectId
+      } else {
+        delete matchers[idx].projectId
       }
     })
   })

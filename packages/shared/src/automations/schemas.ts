@@ -166,6 +166,10 @@ export const AutomationMatcherSchema = z.object({
   timezone: z.string().optional(),
   permissionMode: z.enum(['safe', 'ask', 'allow-all']).optional(),
   labels: z.array(z.string()).optional(),
+  // Project id (`proj_…`) for sessions created by prompt actions. Declared here because the
+  // schema strips unknown keys: without it the runtime never saw the field and every CLI
+  // write dropped it from the file.
+  projectId: z.string().trim().min(1, 'Project id cannot be empty').optional(),
   enabled: z.boolean().optional(),
   conditions: z.array(AutomationConditionSchema).optional(),
   // Decision-model yes/no condition; inert when the decision model is off.

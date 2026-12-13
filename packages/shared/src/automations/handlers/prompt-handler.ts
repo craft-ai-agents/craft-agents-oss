@@ -57,6 +57,7 @@ export class PromptHandler implements AutomationHandler {
       matcherId: string | undefined;
       automationName: string;
       telegramTopic: string | undefined;
+      projectId: string | undefined;
       semanticCondition: AutomationMatcher['semanticCondition'];
       prompts: Array<{ prompt: PromptAction; labels?: string[]; permissionMode?: PermissionMode }>;
     }> = [];
@@ -76,6 +77,7 @@ export class PromptHandler implements AutomationHandler {
           matcherId: matcher.id,
           automationName: deriveAutomationName(event, matcher),
           telegramTopic: telegramTopic && telegramTopic.length > 0 ? telegramTopic : undefined,
+          projectId: matcher.projectId,
           semanticCondition: matcher.semanticCondition,
           prompts,
         });
@@ -93,7 +95,7 @@ export class PromptHandler implements AutomationHandler {
     // Process prompts per matcher
     const pendingPrompts: PendingPrompt[] = [];
 
-    for (const { matcherId, automationName, telegramTopic, semanticCondition, prompts } of matcherPrompts) {
+    for (const { matcherId, automationName, telegramTopic, projectId, semanticCondition, prompts } of matcherPrompts) {
       // Topic name accepts env-var expansion so users can route by event payload
       // (e.g. telegramTopic: "Label: $CRAFT_LABEL"). Empty after expansion → drop it.
       const expandedTopic = telegramTopic ? expandEnvVars(telegramTopic, env).trim() : undefined;
@@ -116,6 +118,7 @@ export class PromptHandler implements AutomationHandler {
           prompt: expandedPrompt,
           mentions: references.mentions,
           labels: expandedLabels,
+          ...(projectId ? { projectId } : {}),
           permissionMode,
           llmConnection: prompt.llmConnection,
           model: prompt.model,

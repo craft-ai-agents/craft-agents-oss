@@ -688,12 +688,14 @@ export const PI_PREFERRED_DEFAULTS: Record<string, string[]> = {
   // (cheaper than GPT-6 Astra), then GPT-6.2 Sol, then the previous generation.
   openai: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
   'openai-codex': ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
-  // Stable models first so the connection-setup test (which uses
-  // getDefaultModelForConnection) lands on a reliable model.
-  // gemini-3-pro-preview and gemini-3.1-pro-preview are intermittently
-  // unresponsive on generateContent — verified against the live API in
-  // April 2026 — and are deliberately excluded from defaults.
-  google: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview'],
+  // Only models Google's deprecations page lists as stable with no shutdown date: the
+  // connection-setup test and every new Google connection start on the first one, and the
+  // test moves down this list when the key can't use it. Gemini 2.5 Flash/Pro, the old
+  // defaults, were shut down on 2026-12-01, so setup failed with "Model not found"
+  // (craft-agents-oss#1191). Gemini 4 Hydrogen is Google's everyday model; Carbon (its
+  // strongest reasoning model) and Neon follow, then the stable Gemini 3 line. Previews
+  // stay out (3.1 Pro preview was intermittently unresponsive on generateContent, April 2026).
+  google: ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
   // Pi 0.86.0 replaced the retired `deepseek-v4-flash` alias (and the experimental
   // vision variant) with `deepseek-flash`; stored ids migrate via DEPRECATED_MODEL_REPLACEMENTS.
   deepseek: ['deepseek-v4-pro', 'deepseek-flash'],
@@ -725,6 +727,9 @@ export const PI_PREFERRED_MINI_MODELS: Record<string, string[]> = {
   moonshotai: ['kimi-k2.6'],
   'moonshotai-cn': ['kimi-k2.6'],
   'cloudflare-ai-gateway': ['claude-haiku-4-5', 'gpt-6-luna', 'gpt-5.6-luna'],
+  // Without an entry the "flash" keyword picked the first Flash in the list. Gemini 2.5
+  // Flash-Lite stays out: Google serves it only to projects that used Gemini 2.5 before.
+  google: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
 };
 
 /**

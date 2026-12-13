@@ -1608,6 +1608,7 @@ export class SessionManager implements ISessionManager {
           workspaceRootPath,
           prompt: pending.prompt,
           labels: pending.labels,
+          projectId: pending.projectId,
           permissionMode: pending.permissionMode,
           mentions: pending.mentions,
           llmConnection: pending.llmConnection,
@@ -2324,6 +2325,10 @@ export class SessionManager implements ISessionManager {
         // completion marker, so this also fires after every refresh run)
         this.automationSystems.get(workspaceRootPath)?.reloadPageRefreshMatchers()
         this.broadcastPagesChanged(workspaceId, pages)
+      },
+      onPageGroupsChange: (groups) => {
+        sessionLog.info(`Page groups changed in ${workspaceId} (${groups.length} groups)`)
+        this.eventSink?.(RPC_CHANNELS.pages.GROUPS_CHANGED, { to: 'workspace', workspaceId }, workspaceId, groups)
       },
       onLlmConnectionsChange: () => {
         sessionLog.info(`LLM connections changed in ${workspaceId}`)
@@ -10339,6 +10344,7 @@ export class SessionManager implements ISessionManager {
       workspaceRootPath,
       prompt,
       labels,
+      projectId,
       permissionMode,
       mentions,
       llmConnection,
@@ -10360,6 +10366,18 @@ export class SessionManager implements ISessionManager {
       }
     }
 
+    // The automation's project, if it still exists: createSession throws for an explicit
+    // project it can't find, and a deleted project shouldn't stop the automation.
+    let resolvedProjectId: string | undefined
+    if (projectId) {
+      const { loadProjectById } = await import('@craft-agent/shared/projects')
+      if (loadProjectById(workspaceRootPath, projectId)) {
+        resolvedProjectId = projectId
+      } else {
+        sessionLog.warn(`[Automations] project "${projectId}" of ${automationName ?? 'automation'} not found, creating the session without a project`)
+      }
+    }
+
     // Resolve @mentions to source/skill slugs
     const resolved = mentions ? this.resolveAutomationMentions(workspaceRootPath, mentions) : undefined
 
@@ -10372,7 +10390,7 @@ export class SessionManager implements ISessionManager {
     const fallback = `Automation: ${prompt.slice(0, 50)}${prompt.length > 50 ? '...' : ''}`
     const sessionName = automationName || fallback
 
-    // Create a new session for this automation
+    // Create a new session for this automation (in the project's working directory, if any)
     const session = await this.createSession(workspaceId, {
       name: sessionName,
       labels: resolvedLabels,
@@ -10381,6 +10399,7 @@ export class SessionManager implements ISessionManager {
       llmConnection,
       model,
       thinkingLevel,
+      ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
     })
 
     // Populate triggeredBy metadata so title generation is explicitly skipped

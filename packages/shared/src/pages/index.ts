@@ -26,6 +26,9 @@ export type {
   PageShareInfo,
   PageThumbnailInfo,
   PageConfig,
+  PageGroup,
+  PageGroupsFile,
+  PageGroupCommand,
   CreatePageInput,
   LoadedPage,
 } from './types.ts';
@@ -94,12 +97,34 @@ export {
   PageActionGrantSchema,
   PageShareInfoSchema,
   PageThumbnailInfoSchema,
+  PageGroupSchema,
   PAGE_SLUG_REGEX,
   PAGE_REFRESH_MIN_INTERVAL_MS,
   isValidPageSlug,
   assertValidPageSlug,
   InvalidPageSlugError,
 } from './validation.ts';
+
+// Groups (library organization): pure rules + pages/groups.json storage
+export {
+  applyPageGroupCommand,
+  prunePageGroups,
+  normalizePageGroupName,
+  emptyPageGroupsFile,
+  PageGroupCommandError,
+  PAGE_GROUP_ID_PREFIX,
+  PAGE_GROUP_NAME_MAX_LENGTH,
+  PAGE_GROUPS_MAX,
+  type ApplyPageGroupContext,
+  type PageGroupCommandErrorCode,
+} from './groups.ts';
+export {
+  loadPageGroups,
+  runPageGroupCommand,
+  pruneWorkspacePageGroups,
+  getPageGroupsPath,
+  PAGE_GROUPS_FILENAME,
+} from './group-storage.ts';
 
 // Refresh hook (synthetic cron matchers)
 export {

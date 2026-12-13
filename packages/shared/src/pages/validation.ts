@@ -223,6 +223,18 @@ export const PageConfigSchema = z.object({
   claudeArtifact: PageClaudeArtifactInfoSchema.optional(),
 });
 
+/**
+ * One entry of pages/groups.json. Read-side shape check only: the invariants
+ * (one group per page, no empty groups, name length) are enforced by
+ * `applyPageGroupCommand` on every write.
+ */
+export const PageGroupSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  pageIds: z.array(z.string().min(1)),
+  createdAt: z.number(),
+});
+
 // ============================================================================
 // Validation
 // ============================================================================

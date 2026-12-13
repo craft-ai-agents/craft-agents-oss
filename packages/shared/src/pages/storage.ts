@@ -35,7 +35,10 @@ import { atomicWriteFileSync, readJsonFileSync } from '../utils/files.ts';
 import { generateUniqueSlug } from '../utils/slug.ts';
 import { debug } from '../utils/debug.ts';
 import { validatePageConfig, assertValidPageSlug, isValidPageSlug } from './validation.ts';
-import type { CreatePageInput, LoadedPage } from './types.ts';
+import type { CreatePageInput, LoadedPage, UpdatePagePatch } from './types.ts';
+
+// Declared in ./types.ts (browser-safe) so the renderer's API types use the same shape.
+export type { UpdatePagePatch } from './types.ts';
 
 /** Filename of a page's config (also the watcher's completion marker) */
 export const PAGE_CONFIG_FILENAME = 'page.json';
@@ -308,26 +311,6 @@ export function createPage(
 
   return config;
 }
-
-/**
- * Patch shape for updatePage. The optional fields additionally accept an
- * explicit `null` meaning "clear this field": `undefined` cannot cross a JSON
- * transport (the RPC layer drops it, so the key never reaches the merge) and
- * a bare missing key must keep meaning "leave unchanged".
- */
-export type UpdatePagePatch = Partial<
-  // The null-clearable fields are OMITTED here and re-added below — an
-  // intersection would intersect their property types ((string | undefined) &
-  // (string | null) = string) and silently forbid the null again.
-  Omit<
-    PageConfig,
-    'schemaVersion' | 'id' | 'slug' | 'createdAt' | 'contentDigest' | 'lastRefresh' | 'grants' | 'share' | 'thumbnail' | 'claudeArtifact' | 'projectId' | 'description' | 'refresh'
-  >
-> & {
-  projectId?: string | null;
-  description?: string | null;
-  refresh?: PageConfig['refresh'] | null;
-};
 
 /** Patch fields where an explicit null means "clear" (see UpdatePagePatch) */
 const NULL_CLEARABLE_PAGE_FIELDS = ['projectId', 'description', 'refresh'] as const;

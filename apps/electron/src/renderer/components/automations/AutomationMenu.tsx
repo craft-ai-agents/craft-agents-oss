@@ -14,12 +14,14 @@ import {
   Trash2,
   FileCode,
   Copy,
+  FolderKanban,
   Play,
   Power,
   PowerOff,
   Send,
 } from 'lucide-react'
 import { useMenuComponents } from '@/components/ui/menu-context'
+import { ProjectMenuItems, type SessionMenuProjectOption } from '@/components/app-shell/ProjectMenuItems'
 
 export interface AutomationMenuProps {
   automationId: string
@@ -32,6 +34,12 @@ export interface AutomationMenuProps {
   onDelete?: () => void
   /** Send to another workspace (omit to hide the option) */
   onSendToWorkspace?: () => void
+  /** Workspace projects (the Project submenu shows when there are any and `onSetProject` is set) */
+  projects?: SessionMenuProjectOption[]
+  /** The automation's project */
+  projectId?: string
+  /** Put the automation's sessions in a project (`null` = no project) */
+  onSetProject?: (projectId: string | null) => void
 }
 
 export function AutomationMenu({
@@ -44,8 +52,11 @@ export function AutomationMenu({
   onEditJson,
   onDelete,
   onSendToWorkspace,
+  projects = [],
+  projectId,
+  onSetProject,
 }: AutomationMenuProps) {
-  const { MenuItem, Separator } = useMenuComponents()
+  const { MenuItem, Separator, Sub, SubTrigger, SubContent } = useMenuComponents()
   const { t } = useTranslation()
 
   return (
@@ -76,6 +87,24 @@ export function AutomationMenu({
           <Copy className="h-3.5 w-3.5" />
           <span className="flex-1">{t('automations.menuDuplicate')}</span>
         </MenuItem>
+      )}
+
+      {/* Project: where the automation's sessions go */}
+      {projects.length > 0 && onSetProject && (
+        <Sub>
+          <SubTrigger className="pr-2">
+            <FolderKanban className="h-3.5 w-3.5" />
+            <span className="flex-1">{t('automations.menuProject')}</span>
+          </SubTrigger>
+          <SubContent>
+            <ProjectMenuItems
+              projects={projects}
+              activeProjectId={projectId ?? null}
+              onSelect={onSetProject}
+              menu={{ MenuItem, Separator }}
+            />
+          </SubContent>
+        </Sub>
       )}
 
       {/* Send to another workspace */}

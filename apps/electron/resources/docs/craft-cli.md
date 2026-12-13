@@ -212,6 +212,7 @@ Manage workspace automations stored in `automations.json`.
 | `--permission-mode safe\|ask\|allow-all` | Permission level for created sessions |
 | `--enabled true\|false` | Enable/disable the automation |
 | `--labels "label1,label2"` | Comma-separated labels for created sessions |
+| `--project <projectId>` | Project for created sessions: the project's id (`proj_…`, in `projects/<slug>/config.json`); they start in its working directory with its context. On `update`, `--json '{"projectId": null}'` takes the automation out of its project |
 | `--prompt "..."` | Prompt text (creates a prompt action automatically) |
 | `--llm-connection "<slug>"` | LLM connection slug for the created session |
 | `--model "<model-id>"` | Model ID for the created session |

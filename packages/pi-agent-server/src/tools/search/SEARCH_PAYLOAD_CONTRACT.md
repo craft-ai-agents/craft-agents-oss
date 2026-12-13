@@ -31,6 +31,17 @@ Known-good body fields for search:
 ### Why `stream: true` here?
 The backend may reply with either JSON or SSE-like payloads depending on edge behavior. The provider parses both formats and treats parse failures as retryable across `web_search` → `web_search_preview` attempts before surfacing an aggregated error.
 
+## Google AI Studio (Gemini API key)
+
+Implementation: [providers/google.ts](./providers/google.ts)
+
+Endpoint (official origin only, see `nativeSearchOrigin`):
+- `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`
+- `x-goog-api-key: <key>` header (never `?key=`)
+- body: `contents: [{ role: "user", parts: [{ text }] }]`, `tools: [{ googleSearch: {} }]`
+
+`<model>`: derived from the connection, NOT hardcoded (the pinned `gemini-2.5-flash` stopped working when Google shut it down on 2026-12-01, craft-agents-oss#1191). The session's model is tried first when it is a Gemini model, then `PI_PREFERRED_MINI_MODELS.google` and `PI_PREFERRED_DEFAULTS.google`, at most 4. A 404, a 429 with `limit: 0` (no quota on the key's plan) or a 400 that names the model moves on to the next candidate; any other error is thrown.
+
 ## Regression Checklist
 
 If search starts failing again (HTTP or parse path):

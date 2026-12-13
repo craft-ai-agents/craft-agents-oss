@@ -1,7 +1,7 @@
 /**
  * ProjectInfoPage
  *
- * Workspace-project detail page with three tabs: Sessions, Assets, Settings.
+ * Workspace-project detail page with four tabs: Sessions, Automations, Assets, Settings.
  * v1 scope only — no memory tab, no provider selection, no plugin marketplace.
  */
 
@@ -14,6 +14,9 @@ import { toast } from 'sonner'
 import { useActiveWorkspace, useAppShellContext } from '@/context/AppShellContext'
 import { navigate, routes } from '@/lib/navigate'
 import { sessionMetaMapAtom } from '@/atoms/sessions'
+import { automationsAtom } from '@/atoms/automations'
+import { AutomationAvatar } from '@/components/automations/AutomationAvatar'
+import { getEventDisplayName } from '@/components/automations/types'
 import {
   Info_Page,
   Info_Section,
@@ -31,13 +34,14 @@ interface ProjectInfoPageProps {
   projectSlug: string
 }
 
-type TabKey = 'sessions' | 'assets' | 'settings'
+type TabKey = 'sessions' | 'automations' | 'assets' | 'settings'
 
 export default function ProjectInfoPage({ projectSlug }: ProjectInfoPageProps) {
   const { t } = useTranslation()
   const workspace = useActiveWorkspace()
   const workspaceId = workspace?.id
   const sessionMetaMap = useAtomValue(sessionMetaMapAtom)
+  const automations = useAtomValue(automationsAtom)
   const { onCreateSession } = useAppShellContext()
 
   const [project, setProject] = useState<LoadedProject | null>(null)
@@ -118,6 +122,12 @@ export default function ProjectInfoPage({ projectSlug }: ProjectInfoPageProps) {
     }
     return result
   }, [project, sessionMetaMap])
+
+  // Automations whose chats join this project (AutomationMatcher.projectId)
+  const projectAutomations = useMemo(
+    () => (project ? automations.filter(a => a.projectId === project.config.id) : []),
+    [project, automations],
+  )
 
   const handleStartSession = useCallback(async () => {
     if (!workspaceId || !project) return
@@ -229,6 +239,9 @@ export default function ProjectInfoPage({ projectSlug }: ProjectInfoPageProps) {
             <TabButton active={tab === 'sessions'} onClick={() => setTab('sessions')}>
               {t('projectInfo.tabSessions')}
             </TabButton>
+            <TabButton active={tab === 'automations'} onClick={() => setTab('automations')}>
+              {t('projectInfo.tabAutomations')}
+            </TabButton>
             <TabButton active={tab === 'assets'} onClick={() => setTab('assets')}>
               {t('projectInfo.tabAssets')}
             </TabButton>
@@ -262,6 +275,36 @@ export default function ProjectInfoPage({ projectSlug }: ProjectInfoPageProps) {
                         onClick={() => navigate(routes.view.allSessions(s.id))}
                       >
                         <span className="truncate">{s.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Info_Section>
+          )}
+
+          {/* Automations tab */}
+          {tab === 'automations' && (
+            <Info_Section
+              title={t('projectInfo.tabAutomations')}
+              description={t('projectInfo.automationsDescription')}
+            >
+              {projectAutomations.length === 0 ? (
+                <div className="px-3.5 py-6 text-label text-tertiary">
+                  {t('projectInfo.noAutomations')}
+                </div>
+              ) : (
+                <ul className="divide-y divide-separator">
+                  {projectAutomations.map((a) => (
+                    <li key={a.id}>
+                      <button
+                        type="button"
+                        className="flex min-h-11 w-full items-center gap-2.5 px-3.5 py-2 text-left text-label text-foreground -outline-offset-2 transition-colors duration-micro ease-out-subtle hover:bg-fill-hover hover:duration-instant"
+                        onClick={() => navigate(routes.view.automations({ automationId: a.id }))}
+                      >
+                        <AutomationAvatar event={a.event} size="sm" className={!a.enabled ? 'opacity-50' : undefined} />
+                        <span className={cn('truncate', !a.enabled && 'text-tertiary')}>{a.name}</span>
+                        <span className="ml-auto shrink-0 text-label-sm text-tertiary">{getEventDisplayName(a.event)}</span>
                       </button>
                     </li>
                   ))}

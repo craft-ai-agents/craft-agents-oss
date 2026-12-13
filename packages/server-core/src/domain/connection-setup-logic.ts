@@ -19,10 +19,36 @@ import {
 // ============================================================
 
 /**
- * Parse an error message from a connection test into a user-friendly string.
+ * Where `testBackendConnection` (shared `agent/backend/factory.ts`, `withStderrContext`)
+ * appends the Pi subprocess's stderr to a failed test's error.
  */
-export function parseTestConnectionError(msg: string): string {
-  const lower = msg.toLowerCase()
+const SUBPROCESS_STDERR_MARKER = '\n--- subprocess stderr'
+
+/** Phrases providers use for a rejected key (Google answers an invalid key with a 400). */
+const INVALID_KEY_PHRASES = [
+  '401', 'unauthorized', 'authentication',
+  'api key not valid', 'api_key_invalid', 'invalid api key', 'invalid_api_key', 'incorrect api key', 'invalid x-api-key',
+]
+
+/** The model an error names: Google's `models/<id>` and quota `model: <id>`, else `fallback`. */
+function modelNamedIn(message: string, fallback: string | undefined): string | undefined {
+  const named = /\bmodels\/([A-Za-z0-9][\w.-]*)/.exec(message)?.[1]
+    ?? /\bmodel:\s*([A-Za-z0-9][\w.-]*)/.exec(message)?.[1]
+  const model = named ?? fallback
+  return model?.startsWith('pi/') ? model.slice(3) : model
+}
+
+/**
+ * Parse an error message from a connection test into a user-friendly string.
+ * `context.model` is the model the test used, named in model errors so the user can tell
+ * them from a key problem (craft-agents-oss#1191).
+ */
+export function parseTestConnectionError(msg: string, context: { model?: string } = {}): string {
+  // Classify the provider's error alone: the subprocess log after it can hold errors of
+  // earlier attempts, and any "404" and "model" in it turned other failures into
+  // "Model not found".
+  const primary = msg.split(SUBPROCESS_STDERR_MARKER)[0] ?? msg
+  const lower = primary.toLowerCase()
 
   if (lower.includes('econnrefused') || lower.includes('enotfound') || lower.includes('fetch failed')) {
     return 'Cannot connect to API server. Check the URL and ensure the server is running.'
@@ -30,14 +56,23 @@ export function parseTestConnectionError(msg: string): string {
   if (lower.includes('no api key found for')) {
     return 'Provider mismatch during setup. Select a provider preset in Craft Agents Backend API Key mode, or use Anthropic API Key mode for arbitrary compatible endpoints.'
   }
-  if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('authentication')) {
+  if (INVALID_KEY_PHRASES.some(phrase => lower.includes(phrase))) {
     return 'Invalid API key'
   }
   if (lower.includes('404') && lower.includes('model')) {
-    return 'Model not found. Check the model name and try again.'
+    const model = modelNamedIn(primary, context.model)
+    return model
+      ? `Model "${model}" not found. The API key was accepted, but this model isn't available to it.`
+      : 'Model not found. Check the model name and try again.'
   }
   if (lower.includes('404')) {
     return 'API endpoint not found. Check the URL.'
+  }
+  // A quota of 0 is the key's plan leaving the model out (e.g. a free-tier Gemini key), not a
+  // rate limit that passes.
+  if ((lower.includes('429') || lower.includes('quota')) && /\blimit:\s*0\b/.test(lower)) {
+    const model = modelNamedIn(primary, context.model)
+    return `${model ? `Model "${model}"` : 'This model'} has no quota on this API key's plan. Enable billing for the key's project, or use another model.`
   }
   if (lower.includes('429') || lower.includes('rate limit')) {
     return 'Rate limit exceeded. Please try again.'
@@ -46,7 +81,7 @@ export function parseTestConnectionError(msg: string): string {
     return 'API key does not have permission to access this resource'
   }
 
-  return msg.slice(0, 300)
+  return primary.slice(0, 300)
 }
 
 /**

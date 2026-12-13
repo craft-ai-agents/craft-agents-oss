@@ -97,6 +97,11 @@ const DEPRECATED_MODEL_REPLACEMENTS: Record<string, string> = {
   // DeepSeek retired the v4 Flash aliases; pi 0.86+ catalogs only list `deepseek-flash`.
   'deepseek-v4-flash': 'deepseek-flash',
   'deepseek-v4-flash-vision-exp': 'deepseek-flash',
+  // Google shut these down on 2026-12-01 and names these replacements (craft-agents-oss#1191).
+  // Bare Gemini ids only exist in the Google AI Studio and Vertex catalogs; Craft has no
+  // Vertex connections, so the global map is safe.
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
 };
 
 /** Normalize deprecated built-in model IDs to the current supported replacement. */

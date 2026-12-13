@@ -81,6 +81,7 @@ export const CHANNEL_MAP = {
   cancelCloseWindow: invoke(RPC_CHANNELS.window.CANCEL_CLOSE),
   onCloseRequested: listener(RPC_CHANNELS.window.CLOSE_REQUESTED),
   setTrafficLightsVisible: invoke(RPC_CHANNELS.window.SET_TRAFFIC_LIGHTS),
+  captureWindowRegion: invoke(RPC_CHANNELS.window.CAPTURE_REGION),
 
   // File operations
   readFile: invoke(RPC_CHANNELS.file.READ),
@@ -446,12 +447,16 @@ export const CHANNEL_MAP = {
   publishPageAsClaudeArtifact: invoke(RPC_CHANNELS.pages.PUBLISH_CLAUDE_ARTIFACT),
   getPageThumbnail: invoke(RPC_CHANNELS.pages.GET_THUMBNAIL),
   regeneratePageThumbnail: invoke(RPC_CHANNELS.pages.REGENERATE_THUMBNAIL),
+  getPageGroups: invoke(RPC_CHANNELS.pages.GET_GROUPS),
+  pageGroupCommand: invoke(RPC_CHANNELS.pages.GROUP_COMMAND),
   onPagesChanged: listener(RPC_CHANNELS.pages.CHANGED),
+  onPageGroupsChanged: listener(RPC_CHANNELS.pages.GROUPS_CHANGED),
 
   // Automations
   getAutomations: invoke(RPC_CHANNELS.automations.GET),
   testAutomation: invoke(RPC_CHANNELS.automations.TEST),
   setAutomationEnabled: invoke(RPC_CHANNELS.automations.SET_ENABLED),
+  setAutomationProject: invoke(RPC_CHANNELS.automations.SET_PROJECT),
   duplicateAutomation: invoke(RPC_CHANNELS.automations.DUPLICATE),
   deleteAutomation: invoke(RPC_CHANNELS.automations.DELETE),
   getAutomationHistory: invoke(RPC_CHANNELS.automations.GET_HISTORY),

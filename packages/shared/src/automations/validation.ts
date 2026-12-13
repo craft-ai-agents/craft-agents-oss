@@ -14,6 +14,7 @@ import { AutomationsConfigSchema, AutomationMatcherSchema, zodErrorToIssues, DEP
 import { AGENT_EVENTS } from './types.ts';
 import { isValidLabelId } from '../labels/storage.ts';
 import { extractLabelId } from '../labels/values.ts';
+import { loadWorkspaceProjects } from '../projects/storage.ts';
 import { getLlmConnection } from '../config/storage.ts';
 import { getDefaultModelsForConnection } from '../config/llm-connections.ts';
 import type { ModelDefinition } from '../config/models.ts';
@@ -482,15 +483,33 @@ export function validateAutomations(workspaceRoot: string): ValidationResult {
   const errors: ValidationIssue[] = [];
   const warnings = [...contentResult.warnings];
 
-  // Validate labels, llmConnection slugs, and model compatibility
+  // Validate labels, projects, llmConnection slugs, and model compatibility
   try {
-    const config = content as { automations?: Record<string, Array<{ labels?: string[]; actions?: Array<{ type: string; llmConnection?: string; model?: string; script?: string }> }>> };
+    const config = content as { automations?: Record<string, Array<{ labels?: string[]; projectId?: unknown; actions?: Array<{ type: string; llmConnection?: string; model?: string; script?: string }> }>> };
     const labelEntries = config.automations;
     if (labelEntries) {
+      let projects: ReturnType<typeof loadWorkspaceProjects> | undefined;
       for (const [event, matchers] of Object.entries(labelEntries)) {
         if (!matchers) continue;
         for (let i = 0; i < matchers.length; i++) {
           const matcher = matchers[i];
+          // A missing project is a warning, not an error: the session is created without one.
+          if (typeof matcher?.projectId === 'string' && matcher.projectId.trim()) {
+            const projectId = matcher.projectId.trim();
+            projects ??= loadWorkspaceProjects(workspaceRoot);
+            if (!projects.some(p => p.config.id === projectId)) {
+              const bySlug = projects.find(p => p.config.slug === projectId);
+              warnings.push({
+                file,
+                path: `automations.${event}[${i}].projectId`,
+                message: `Project "${projectId}" does not exist in workspace; sessions from this automation get no project`,
+                severity: 'warning',
+                suggestion: bySlug
+                  ? `"${projectId}" is the project's slug: use its id "${bySlug.config.id}"`
+                  : 'Use the id ("proj_…") of a project in projects/<slug>/config.json',
+              });
+            }
+          }
           if (matcher?.labels) {
             for (const label of matcher.labels) {
               // Extract label ID (handles "priority::3" -> "priority")

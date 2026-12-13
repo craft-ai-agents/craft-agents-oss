@@ -30,6 +30,9 @@ export type {
   PageClaudeArtifactInfo,
   PageThumbnailInfo,
   PageConfig,
+  PageGroup,
+  PageGroupsFile,
+  PageGroupCommand,
 } from '@craft-agent/core';
 
 /**
@@ -80,6 +83,26 @@ export interface CreatePageInput {
   content?: string;
   refresh?: PageRefreshSpec;
 }
+
+/**
+ * Patch shape for updatePage. The optional fields additionally accept an
+ * explicit `null` meaning "clear this field": `undefined` cannot cross a JSON
+ * transport (the RPC layer drops it, so the key never reaches the merge) and
+ * a bare missing key must keep meaning "leave unchanged".
+ */
+export type UpdatePagePatch = Partial<
+  // The null-clearable fields are OMITTED here and re-added below — an
+  // intersection would intersect their property types ((string | undefined) &
+  // (string | null) = string) and silently forbid the null again.
+  Omit<
+    PageConfig,
+    'schemaVersion' | 'id' | 'slug' | 'createdAt' | 'contentDigest' | 'lastRefresh' | 'grants' | 'share' | 'thumbnail' | 'claudeArtifact' | 'projectId' | 'description' | 'refresh'
+  >
+> & {
+  projectId?: string | null;
+  description?: string | null;
+  refresh?: PageConfig['refresh'] | null;
+};
 
 /**
  * Fully loaded page (config + folder paths)

@@ -6,8 +6,14 @@ import { useTranslation } from 'react-i18next'
 import { useAppShellContext } from '@/context/AppShellContext'
 import { useNavigation } from '@/contexts/NavigationContext'
 import { routes } from '@/lib/navigate'
-import { cn } from '@/lib/utils'
-import { pagesAtom, pagesProjectFilterAtom, PAGES_UNASSIGNED_PROJECT } from '@/atoms/pages'
+import {
+  pageGroupsAtom,
+  pageGroupsSupportedAtom,
+  pagesAtom,
+  pagesProjectFilterAtom,
+  PAGES_UNASSIGNED_PROJECT,
+} from '@/atoms/pages'
+import { usePageGroupCommands } from '@/hooks/usePageGroups'
 import { projectsAtom } from '@/atoms/projects'
 import { Button } from '@/components/ui/button'
 import { EntityListEmptyScreen } from '@/components/ui/entity-list-empty'
@@ -15,20 +21,25 @@ import {
   ProjectMultiSelectFilter,
   type ProjectFilterOption,
 } from '../app-shell/ProjectMultiSelectFilter'
-import { PageTile, type PageTileProject } from './PageTile'
+import type { PageTileProject } from './PageTile'
+import { PagesGrid } from './groups/PagesGrid'
 import { DeletePageDialog } from './DeletePageDialog'
 import type { LoadedPage } from '@craft-agent/shared/pages/types'
 
 /**
  * Pages library — the full-width home grid (mirrors the Kanban board pane).
  * Header carries the controlled Project filter (with an Unassigned sentinel)
- * and the New Page action; tiles open the embedded page render.
+ * and the New Page action; tiles open the embedded page render. The grid
+ * itself, with its groups and drag and drop, is `PagesGrid`.
  */
 export function PagesHome() {
   const { activeWorkspaceId } = useAppShellContext()
   const { t } = useTranslation()
   const { navigate } = useNavigation()
   const pages = useAtomValue(pagesAtom)
+  const groups = useAtomValue(pageGroupsAtom)
+  const groupsSupported = useAtomValue(pageGroupsSupportedAtom)
+  const { run: runGroupCommand } = usePageGroupCommands(activeWorkspaceId)
   const projects = useAtomValue(projectsAtom)
   const [projectFilter, setProjectFilter] = useAtom(pagesProjectFilterAtom)
   const [pendingDelete, setPendingDelete] = React.useState<LoadedPage | null>(null)
@@ -65,17 +76,15 @@ export function PagesHome() {
     return map
   }, [projects])
 
+  // Filtered only: PagesGrid arranges and sorts them (groups first, newest first).
   const visiblePages = React.useMemo(() => {
-    let list = pages
-    if (projectFilter.length > 0) {
-      const allow = new Set(projectFilter)
-      list = pages.filter(page => {
-        const projectId = page.config.projectId
-        if (projectId === undefined) return allow.has(PAGES_UNASSIGNED_PROJECT)
-        return allow.has(projectId)
-      })
-    }
-    return [...list].sort((a, b) => b.config.updatedAt - a.config.updatedAt)
+    if (projectFilter.length === 0) return pages
+    const allow = new Set(projectFilter)
+    return pages.filter(page => {
+      const projectId = page.config.projectId
+      if (projectId === undefined) return allow.has(PAGES_UNASSIGNED_PROJECT)
+      return allow.has(projectId)
+    })
   }, [pages, projectFilter])
 
   const openPage = React.useCallback(
@@ -156,8 +165,8 @@ export function PagesHome() {
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {pages.length === 0 ? (
+      {pages.length === 0 ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
           <EntityListEmptyScreen
             icon={<PanelsTopLeft />}
             title={t('pages.emptyTitle')}
@@ -170,33 +179,24 @@ export function PagesHome() {
               <Plus /> {t('pages.createBlank')}
             </Button>
           </EntityListEmptyScreen>
-        ) : visiblePages.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-label text-tertiary">
-            {t('pages.noMatches')}
-          </div>
-        ) : (
-          // auto-fill 240px tiles, 16px gap, inset on the panel gutter (where the title starts). Compact
-          // (shell < 768px) tightens the gap to 10px; below the width where auto-fill would drop to one
-          // column, two columns are kept.
-          <div
-            className={cn(
-              'mx-auto grid w-full max-w-[1440px] grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4 px-gutter pt-1.5 pb-8',
-              '@max-mobile/shell:gap-2.5 @max-mobile/shell:pb-6',
-              '@max-[33.5rem]/panel:grid-cols-2 @max-[33.5rem]/panel:gap-2.5 @max-[33.5rem]/panel:pb-6',
-            )}
-          >
-            {visiblePages.map(page => (
-              <PageTile
-                key={page.config.id}
-                page={page}
-                project={page.config.projectId ? projectsById.get(page.config.projectId) : undefined}
-                onOpen={() => openPage(page.config.slug)}
-                onDelete={() => setPendingDelete(page)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+        </div>
+      ) : visiblePages.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center text-label text-tertiary">
+          {t('pages.noMatches')}
+        </div>
+      ) : (
+        <PagesGrid
+          className="min-h-0 flex-1"
+          workspaceId={activeWorkspaceId}
+          pages={visiblePages}
+          groups={groups}
+          groupsEnabled={groupsSupported}
+          projectsById={projectsById}
+          onOpenPage={openPage}
+          onDeletePage={setPendingDelete}
+          onGroupCommand={command => void runGroupCommand(command)}
+        />
+      )}
 
       <DeletePageDialog
         pageName={pendingDelete?.config.name ?? null}

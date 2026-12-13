@@ -31,6 +31,8 @@ export interface UseAutomationsResult {
   setAutomationPendingDelete: (id: string | null) => void
   handleTestAutomation: (automationId: string) => void
   handleToggleAutomation: (automationId: string) => void
+  /** Put an automation's sessions in a project (`null` = no project) */
+  handleSetAutomationProject: (automationId: string, projectId: string | null) => void
   handleDuplicateAutomation: (automationId: string) => void
   handleDeleteAutomation: (automationId: string) => void
   confirmDeleteAutomation: () => void
@@ -104,6 +106,7 @@ export function useAutomations(
       permissionMode: automation.permissionMode,
       labels: automation.labels,
       telegramTopic: automation.telegramTopic,
+      projectId: automation.projectId,
     }).then((result) => {
       const actions = result.actions
       if (!actions || actions.length === 0) {
@@ -139,6 +142,14 @@ export function useAutomations(
       toast.error(t('toast.failedToToggleAutomation'))
     })
   }, [findAutomation, activeWorkspaceId])
+
+  const handleSetAutomationProject = useCallback((automationId: string, projectId: string | null) => {
+    const automation = findAutomation(automationId)
+    if (!automation || !activeWorkspaceId) return
+    if ((automation.projectId ?? null) === projectId) return
+    window.electronAPI.setAutomationProject(activeWorkspaceId, automation.event, automation.matcherIndex, projectId)
+      .catch(() => toast.error(t('toast.failedToSetAutomationProject')))
+  }, [findAutomation, activeWorkspaceId, t])
 
   const handleDuplicateAutomation = useCallback((automationId: string) => {
     const automation = findAutomation(automationId)
@@ -219,6 +230,7 @@ export function useAutomations(
     setAutomationPendingDelete,
     handleTestAutomation,
     handleToggleAutomation,
+    handleSetAutomationProject,
     handleDuplicateAutomation,
     handleDeleteAutomation,
     confirmDeleteAutomation,

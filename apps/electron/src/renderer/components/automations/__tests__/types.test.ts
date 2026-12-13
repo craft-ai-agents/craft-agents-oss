@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test'
 import { AUTOMATIONS_LOAD_ISSUES_KEY } from '@craft-agent/shared/protocol'
-import { parseAutomationsConfig, getUnattachedLoadIssues, getEventDisplayName } from '../types'
+import { parseAutomationsConfig, getUnattachedLoadIssues, getEventDisplayName, canSetAutomationProject } from '../types'
 import { computeNextRuns } from '../utils'
 
 describe('parseAutomationsConfig', () => {
@@ -211,6 +211,36 @@ describe('parseAutomationsConfig', () => {
     expect(items[0].matcher).toBe('urgent')
     expect(items[0].permissionMode).toBe('ask')
     expect(items[0].labels).toEqual(['important'])
+  })
+
+  it('reads the project id, and ignores one that is empty or not a string', () => {
+    const prompt = [{ type: 'prompt', prompt: 'Handle it' }]
+    const items = parseAutomationsConfig({
+      version: 2,
+      automations: {
+        LabelAdd: [
+          { projectId: ' proj_1a2b3c4d ', actions: prompt },
+          { projectId: '  ', actions: prompt },
+          { projectId: 42, actions: prompt },
+          { actions: prompt },
+        ],
+      },
+    })
+    expect(items.map(item => item.projectId)).toEqual(['proj_1a2b3c4d', undefined, undefined, undefined])
+  })
+})
+
+describe('canSetAutomationProject', () => {
+  const prompt = { type: 'prompt', prompt: 'Triage it' } as const
+  const webhook = { type: 'webhook', url: 'https://example.com/hook' } as const
+
+  it('offers a project to automations whose prompt actions create sessions', () => {
+    expect(canSetAutomationProject({ actions: [webhook, prompt] })).toBe(true)
+    expect(canSetAutomationProject({ actions: [webhook] })).toBe(false)
+  })
+
+  it('keeps it for one that already has a project, so it can be taken out', () => {
+    expect(canSetAutomationProject({ actions: [webhook], projectId: 'proj_1a2b3c4d' })).toBe(true)
   })
 })
 

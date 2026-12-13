@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { AlertTriangle, ArrowLeft, Check, ExternalLink, FolderKanban, FolderOpen, Globe2, KeyRound, MoreHorizontal, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, FolderOpen, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAtomValue } from 'jotai'
 import { useTranslation } from 'react-i18next'
@@ -7,53 +7,47 @@ import { useAppShellContext } from '@/context/AppShellContext'
 import { useNavigation } from '@/contexts/NavigationContext'
 import { routes } from '@/lib/navigate'
 import { isWebUI } from '@/lib/platform'
-import { pagesAtom } from '@/atoms/pages'
-import { LoadingIndicator, Spinner } from '@craft-agent/ui'
-import { Info_Alert } from '@/components/info'
-import { Button, IconButton } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import {
-  DropdownMenu,
-  DropdownMenuSub,
-  DropdownMenuTrigger,
-  StyledDropdownMenuContent,
-  StyledDropdownMenuItem,
-  StyledDropdownMenuSeparator,
-  StyledDropdownMenuSubContent,
-  StyledDropdownMenuSubTrigger,
-} from '@/components/ui/styled-dropdown'
+import { cn } from '@/lib/utils'
+import { pageGroupsAtom, pageGroupsSupportedAtom, pagesAtom } from '@/atoms/pages'
+import { usePageGroupCommands } from '@/hooks/usePageGroups'
+import { usePageLease, usePageSnapshot } from '@/hooks/usePageRender'
 import { useProjects } from '@/hooks/useProjects'
-import type { LoadedPage, PageDataSnapshot, PageRenderLease } from '@craft-agent/shared/pages/types'
+import { LoadingIndicator } from '@craft-agent/ui'
+import { Info_Alert } from '@/components/info'
+import { Button } from '@/components/ui/button'
+import type { LoadedPage } from '@craft-agent/shared/pages/types'
+import { isClaudeAccountConnection } from '@config/llm-connections'
+import { buildDesignFeedbackMessage, PAGE_DESIGN_THINKING_LEVEL } from '../../../shared/page-design'
+import { captureDesignShots } from './design/design-shots'
 import { PageFrame } from './PageFrame'
-import { PageFreshness, PageKindBadge } from './page-visuals'
+import { PageViewHeader, type PageViewHeaderProject } from './PageViewHeader'
 import { DeletePageDialog } from './DeletePageDialog'
 import { PageGrantsDialog } from './PageGrantsDialog'
 import { PageSourceAuthBanner } from './PageSourceAuthBanner'
 import { SharePageDialog, usePageShareCapabilities } from './SharePageDialog'
-import { isClaudeAccountConnection } from '@config/llm-connections'
-import claudeIcon from '@/assets/provider-icons/claude.svg'
+import { CreateGroupPopover, type PendingGroup } from './groups/CreateGroupPopover'
+import { MoveToGroupMenu } from './groups/MoveToGroupMenu'
+import { groupOfPage } from './groups/page-groups'
+import { DesignCommentsPanel } from './design/DesignCommentsPanel'
+import { PageDesignStage } from './design/PageDesignMode'
+import { usePageDesignSession } from './design/usePageDesignSession'
 
 interface PageViewProps {
   pageSlug: string
 }
 
-interface LeaseState {
-  lease: PageRenderLease
-  content: string
-}
-
 /**
  * One page, rendered embedded in the main content area.
  *
- * Owns the render-lease lifecycle: a lease is created per (page, content
- * digest) and released on unmount or when the digest changes — a content
- * change (agent edit, refresh script rewriting index.html) re-leases and
- * remounts the frame with the new exact content. The data snapshot is
- * re-read whenever page.json is stamped (refresh completion), which for
- * live pages flows into the frame as a replacement snapshot.
+ * Composes the pieces: the page config (live atom copy, or a direct fetch for
+ * deep links that land before the first load), the render lease and data
+ * snapshot (`usePageRender`), the header (`PageViewHeader`), the sandboxed
+ * frame (`PageFrame`) and, while it is on, design mode (`design/`): the page
+ * is annotated instead of used, and the comments are sent to a new chat.
  */
 export function PageView({ pageSlug }: PageViewProps) {
-  const { activeWorkspaceId, onOpenFile, enabledSources, llmConnections } = useAppShellContext()
+  const { activeWorkspaceId, onOpenFile, enabledSources, llmConnections, onCreateSession, onSendMessage, isCompactMode } =
+    useAppShellContext()
   const { t } = useTranslation()
   const { navigate } = useNavigation()
   const pages = useAtomValue(pagesAtom)
@@ -78,65 +72,16 @@ export function PageView({ pageSlug }: PageViewProps) {
     return () => { stale = true }
   }, [activeWorkspaceId, pageSlug, pageFromAtom])
 
-  // ------------------------------------------------------------------
-  // Render lease (keyed by content digest; released on cleanup)
-  // ------------------------------------------------------------------
+  // Render lease (per content digest) and data snapshot (re-read when page.json is stamped).
   const contentDigest = page?.config.contentDigest
   const hasContent = Boolean(contentDigest)
-  const pageLoaded = Boolean(page)
-  const [leaseState, setLeaseState] = React.useState<LeaseState | null>(null)
-  const [leaseError, setLeaseError] = React.useState<string | null>(null)
-  const [leaseRetry, setLeaseRetry] = React.useState(0)
-
-  React.useEffect(() => {
-    if (!activeWorkspaceId || !pageLoaded || !hasContent) return
-    let stale = false
-    let heldLeaseId: string | null = null
-    setLeaseState(null)
-    setLeaseError(null)
-
-    window.electronAPI
-      .createPageLease(activeWorkspaceId, pageSlug)
-      .then(result => {
-        if (stale) {
-          void window.electronAPI.releasePageLease(activeWorkspaceId, result.lease.leaseId)
-          return
-        }
-        heldLeaseId = result.lease.leaseId
-        setLeaseState(result)
-      })
-      .catch(err => {
-        if (!stale) setLeaseError(err instanceof Error ? err.message : String(err))
-      })
-
-    return () => {
-      stale = true
-      if (heldLeaseId) void window.electronAPI.releasePageLease(activeWorkspaceId, heldLeaseId)
-    }
-  }, [activeWorkspaceId, pageSlug, contentDigest, hasContent, pageLoaded, leaseRetry])
-
-  // ------------------------------------------------------------------
-  // Data snapshot (re-read when a refresh stamps page.json)
-  // ------------------------------------------------------------------
-  const refreshStamp = page?.config.lastRefresh?.at ?? 0
-  const updatedStamp = page?.config.updatedAt ?? 0
-  const [snapshotState, setSnapshotState] = React.useState<{
-    slug: string
-    loaded: boolean
-    data: PageDataSnapshot | null
-  }>({ slug: pageSlug, loaded: false, data: null })
-
-  React.useEffect(() => {
-    if (!activeWorkspaceId || !pageLoaded) return
-    let stale = false
-    window.electronAPI
-      .getPageData(activeWorkspaceId, pageSlug)
-      .then(data => { if (!stale) setSnapshotState({ slug: pageSlug, loaded: true, data }) })
-      .catch(() => { if (!stale) setSnapshotState({ slug: pageSlug, loaded: true, data: null }) })
-    return () => { stale = true }
-  }, [activeWorkspaceId, pageSlug, pageLoaded, refreshStamp, updatedStamp])
-
-  const snapshotReady = snapshotState.slug === pageSlug && snapshotState.loaded
+  const { leaseState, error: leaseError, retry: retryLease } = usePageLease(activeWorkspaceId, pageSlug, contentDigest)
+  const snapshot = usePageSnapshot(
+    activeWorkspaceId,
+    pageSlug,
+    Boolean(page),
+    `${page?.config.lastRefresh?.at ?? 0}:${page?.config.updatedAt ?? 0}`,
+  )
 
   // ------------------------------------------------------------------
   // Actions
@@ -146,6 +91,10 @@ export function PageView({ pageSlug }: PageViewProps) {
   const [grantsOpen, setGrantsOpen] = React.useState(false)
   const { sharingEnabled } = usePageShareCapabilities()
   const { projects } = useProjects(activeWorkspaceId)
+  const headerProjects = React.useMemo<PageViewHeaderProject[]>(
+    () => projects.map(project => ({ id: project.config.id, name: project.config.name })),
+    [projects],
+  )
   // Claude artifacts need a claude.ai account; the server picks the connection by the same rule.
   // Desktop only: in the Web UI the server's Claude account would publish, not the viewer's.
   const canPublishClaudeArtifact = React.useMemo(
@@ -154,21 +103,16 @@ export function PageView({ pageSlug }: PageViewProps) {
   )
   const [publishingArtifact, setPublishingArtifact] = React.useState(false)
 
-  // Inline rename: null = display mode, string = the draft being edited.
-  const [nameDraft, setNameDraft] = React.useState<string | null>(null)
-
-  const commitRename = React.useCallback(async () => {
-    const next = (nameDraft ?? '').trim()
-    setNameDraft(null)
-    if (!activeWorkspaceId || !page || !next || next === page.config.name) return
+  const renamePage = React.useCallback(async (name: string) => {
+    if (!activeWorkspaceId || !page) return
     try {
-      await window.electronAPI.updatePage(activeWorkspaceId, page.config.slug, { name: next })
+      await window.electronAPI.updatePage(activeWorkspaceId, page.config.slug, { name })
     } catch (err) {
       toast.error(t('toast.pageUpdateFailed'), {
         description: err instanceof Error ? err.message : String(err),
       })
     }
-  }, [nameDraft, activeWorkspaceId, page, t])
+  }, [activeWorkspaceId, page, t])
 
   const moveToProject = React.useCallback(async (projectId: string | null) => {
     if (!activeWorkspaceId || !page) return
@@ -182,6 +126,13 @@ export function PageView({ pageSlug }: PageViewProps) {
       })
     }
   }, [activeWorkspaceId, page, t])
+
+  // Groups: the same "Move to group" rows as the library tile's context menu.
+  const groups = useAtomValue(pageGroupsAtom)
+  const groupsSupported = useAtomValue(pageGroupsSupportedAtom)
+  const { run: runGroupCommand } = usePageGroupCommands(activeWorkspaceId)
+  const moreButtonRef = React.useRef<HTMLButtonElement>(null)
+  const [pendingGroup, setPendingGroup] = React.useState<PendingGroup | null>(null)
 
   const handleDesignWithAgent = React.useCallback(() => {
     if (!page) return
@@ -257,6 +208,88 @@ export function PageView({ pageSlug }: PageViewProps) {
   }, [activeWorkspaceId, page, t, navigate])
 
   // ------------------------------------------------------------------
+  // Design mode: annotate the rendered page, send the comments to a new chat
+  // ------------------------------------------------------------------
+  const [designOn, setDesignOn] = React.useState(false)
+  const [sendingDesign, setSendingDesign] = React.useState(false)
+  // Screenshots are being taken: nothing of the app may sit over the frame.
+  const [capturingDesign, setCapturingDesign] = React.useState(false)
+  const frameBoxRef = React.useRef<HTMLDivElement>(null)
+  // Compact layout: the comments are a sheet over the page, closed until asked for.
+  const [commentsOpen, setCommentsOpen] = React.useState(false)
+  // Another page, or a page that lost its content, is not in design mode.
+  React.useEffect(() => {
+    setDesignOn(false)
+    setCommentsOpen(false)
+  }, [pageSlug, hasContent])
+
+  const sendDesignRef = React.useRef<() => void>(() => {})
+  const design = usePageDesignSession({
+    workspaceId: activeWorkspaceId,
+    pageSlug,
+    active: designOn,
+    onSend: () => sendDesignRef.current(),
+  })
+
+  const handleSendDesign = React.useCallback(async () => {
+    if (!activeWorkspaceId || !page || sendingDesign) return
+    const note = design.note.trim()
+    if (design.annotations.length === 0 && !note) return
+    const { name } = page.config
+    setSendingDesign(true)
+    // Everything after this point is in the try, so the flags above always come back.
+    try {
+      // Desktop: a picture of each mark, so the agent sees the page and not only its HTML.
+      // The stage is taken down first: its pins and tools sit over the frame.
+      let shots: Awaited<ReturnType<typeof captureDesignShots>> | null = null
+      if (!isWebUI && design.annotations.length > 0) {
+        setCapturingDesign(true)
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        shots = await captureDesignShots({
+          annotations: design.annotations,
+          detachedIds: design.detachedIds,
+          prepareShot: design.prepareShot,
+          endShots: design.endShots,
+          frameRegion: () => {
+            const box = frameBoxRef.current?.querySelector('iframe')?.getBoundingClientRect()
+            return box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null
+          },
+          capture: region => window.electronAPI.captureWindowRegion(region).catch(() => null),
+        })
+        setCapturingDesign(false)
+      }
+      const { text, badges } = buildDesignFeedbackMessage({
+        page: page.config,
+        annotations: design.annotations,
+        detachedIds: design.detachedIds,
+        note,
+        screenshots: shots?.names,
+        badgeLabel:
+          design.annotations.length > 0
+            ? t('pages.design.badge', { name, count: design.annotations.length })
+            : t('pages.design.badgeNote', { name }),
+      })
+      const session = await onCreateSession(activeWorkspaceId, {
+        name: t('pages.design.sessionName', { name }),
+        thinkingLevel: PAGE_DESIGN_THINKING_LEVEL,
+        ...(page.config.projectId ? { projectId: page.config.projectId } : {}),
+      })
+      onSendMessage(session.id, text, shots?.attachments.length ? shots.attachments : undefined, undefined, badges)
+      design.clear()
+      setDesignOn(false)
+      navigate(routes.view.allSessions(session.id))
+    } catch (err) {
+      toast.error(t('toast.pageDesignSendFailed'), {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setCapturingDesign(false)
+      setSendingDesign(false)
+    }
+  }, [activeWorkspaceId, page, sendingDesign, design, t, onCreateSession, onSendMessage, navigate])
+  sendDesignRef.current = () => void handleSendDesign()
+
+  // ------------------------------------------------------------------
   // Render
   // ------------------------------------------------------------------
   if (!page) {
@@ -278,140 +311,45 @@ export function PageView({ pageSlug }: PageViewProps) {
 
   const { config } = page
   const refreshFailed = config.lastRefresh && !config.lastRefresh.ok
+  const frameReady = hasContent && !leaseError && leaseState !== null && snapshot.ready && Boolean(activeWorkspaceId)
+  const designing = designOn && frameReady
+  const compact = Boolean(isCompactMode)
 
   return (
     // No surface of its own: the panel card (paper) shows through.
     <div className="flex h-full flex-col">
-      {/* Header (48px, like the panel headers): back, title, kind, freshness, share, overflow. The end
-          glyphs sit on the 16px gutter (28px icon buttons pad 6px; 36px compact ones 10px). */}
-      <div className="flex h-12 shrink-0 items-center gap-1.5 px-2.5 @max-mobile/shell:px-1.5">
-        <IconButton icon={<ArrowLeft />} aria-label={t('pages.backToPages')} tooltip onClick={handleBack} />
-        {nameDraft !== null ? (
-          <Input
-            autoFocus
-            value={nameDraft}
-            onChange={e => setNameDraft(e.target.value)}
-            onBlur={() => void commitRename()}
-            onKeyDown={e => {
-              if (e.key === 'Enter') void commitRename()
-              else if (e.key === 'Escape') setNameDraft(null)
-            }}
-            aria-label={t('pages.renamePage')}
-            className="h-control flex-1 px-2 text-label-lg font-semibold md:text-label-lg"
-          />
-        ) : (
-          <span
-            className="min-w-0 truncate px-1 text-label-lg font-semibold"
-            title={t('pages.renamePage')}
-            onDoubleClick={() => setNameDraft(config.name)}
-          >
-            {config.name}
-          </span>
-        )}
-        <PageKindBadge kind={config.kind} />
-        <PageFreshness config={config} className="hidden @[28rem]/panel:inline-flex" />
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {canPublishClaudeArtifact && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => void handlePublishClaudeArtifact()}
-              disabled={publishingArtifact}
-              aria-label={config.claudeArtifact ? t('pages.claudeArtifact.update') : t('pages.claudeArtifact.publish')}
-              title={publishingArtifact
-                ? t('pages.claudeArtifact.publishing')
-                : config.claudeArtifact ? `${t('pages.claudeArtifact.update')} — ${config.claudeArtifact.url}` : t('pages.claudeArtifact.publish')}
-              className="px-1.5 text-secondary hover:text-foreground @max-mobile/shell:h-9 @max-mobile/shell:min-w-9"
-            >
-              {publishingArtifact
-                ? <Spinner className="text-sm" />
-                : <img src={claudeIcon} alt="" aria-hidden className="size-4" />}
-              <span className="hidden pr-0.5 @[36rem]/panel:inline">
-                {publishingArtifact
-                  ? t('pages.claudeArtifact.publishing')
-                  : config.claudeArtifact ? t('pages.claudeArtifact.update') : t('pages.claudeArtifact.publish')}
-              </span>
-            </Button>
-          )}
-          {(sharingEnabled || config.share) && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setShareOpen(true)}
-              aria-label={t('pages.share.title')}
-              title={config.share ? t('pages.shared') : t('pages.share.title')}
-              className="px-1.5 text-secondary hover:text-foreground @max-mobile/shell:h-9 @max-mobile/shell:min-w-9"
-            >
-              <Globe2 className={config.share ? 'text-accent' : undefined} />
-              {config.share && (
-                <span className="hidden pr-0.5 @[28rem]/panel:inline">{t('pages.shared')}</span>
-              )}
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton icon={<MoreHorizontal />} aria-label={t('common.more')} />
-            </DropdownMenuTrigger>
-            <StyledDropdownMenuContent align="end">
-              <StyledDropdownMenuItem onClick={() => setNameDraft(config.name)}>
-                <Pencil />
-                {t('pages.renamePage')}
-              </StyledDropdownMenuItem>
-              {projects.length > 0 && (
-                <DropdownMenuSub>
-                  <StyledDropdownMenuSubTrigger>
-                    <FolderKanban />
-                    <span className="flex-1">{t('pages.moveToProject')}</span>
-                  </StyledDropdownMenuSubTrigger>
-                  <StyledDropdownMenuSubContent>
-                    {/* Unchecked rows indent by the check (16px) + the row gap (8px) so labels align */}
-                    <StyledDropdownMenuItem onClick={() => void moveToProject(null)}>
-                      {!config.projectId && <Check />}
-                      <span className={config.projectId ? 'flex-1 ml-6' : 'flex-1'}>
-                        {t('sessionMenu.noProject')}
-                      </span>
-                    </StyledDropdownMenuItem>
-                    <StyledDropdownMenuSeparator />
-                    {projects.map(p => {
-                      const isBound = config.projectId === p.config.id
-                      return (
-                        <StyledDropdownMenuItem key={p.config.id} onClick={() => void moveToProject(p.config.id)}>
-                          {isBound && <Check />}
-                          <span className={isBound ? 'flex-1' : 'flex-1 ml-6'}>{p.config.name}</span>
-                        </StyledDropdownMenuItem>
-                      )
-                    })}
-                  </StyledDropdownMenuSubContent>
-                </DropdownMenuSub>
-              )}
-              {config.claudeArtifact && (
-                <StyledDropdownMenuItem onClick={() => openClaudeArtifact(config.claudeArtifact!.url)}>
-                  <ExternalLink />
-                  {t('pages.claudeArtifact.open')}
-                </StyledDropdownMenuItem>
-              )}
-              <StyledDropdownMenuItem onClick={handleOpenFolder}>
-                <FolderOpen />
-                {t('pages.openFolder')}
-              </StyledDropdownMenuItem>
-              <StyledDropdownMenuItem onClick={handleRefreshPreview}>
-                <RefreshCw />
-                {t('pages.refreshPreview')}
-              </StyledDropdownMenuItem>
-              {(config.grants?.length ?? 0) > 0 && (
-                <StyledDropdownMenuItem onClick={() => setGrantsOpen(true)}>
-                  <KeyRound />
-                  {t('pages.grants.manage')}
-                </StyledDropdownMenuItem>
-              )}
-              <StyledDropdownMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)}>
-                <Trash2 />
-                {t('pages.deletePage')}
-              </StyledDropdownMenuItem>
-            </StyledDropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+      <PageViewHeader
+        config={config}
+        onBack={handleBack}
+        onRename={name => void renamePage(name)}
+        design={frameReady ? { on: designOn, onToggle: () => setDesignOn(on => !on) } : undefined}
+        claudeArtifact={
+          canPublishClaudeArtifact
+            ? { publishing: publishingArtifact, onPublish: () => void handlePublishClaudeArtifact() }
+            : undefined
+        }
+        onOpenClaudeArtifact={openClaudeArtifact}
+        onShare={sharingEnabled || config.share ? () => setShareOpen(true) : undefined}
+        projects={headerProjects}
+        onMoveToProject={projectId => void moveToProject(projectId)}
+        menuItems={
+          groupsSupported ? (
+            <MoveToGroupMenu
+              groups={groups}
+              currentGroupId={groupOfPage(groups, config.id)?.id ?? null}
+              onMove={groupId => void runGroupCommand({ type: 'move', pageIds: [config.id], groupId })}
+              onNewGroup={() =>
+                setPendingGroup({ pageIds: [config.id], pageNames: [config.name], anchor: moreButtonRef.current })
+              }
+            />
+          ) : null
+        }
+        onOpenFolder={handleOpenFolder}
+        onRefreshPreview={handleRefreshPreview}
+        onManageGrants={() => setGrantsOpen(true)}
+        onDelete={() => setConfirmingDelete(true)}
+        moreButtonRef={moreButtonRef}
+      />
 
       {/* Granted sources that lost auth get a reconnect row above the frame */}
       {activeWorkspaceId && (
@@ -440,10 +378,10 @@ export function PageView({ pageSlug }: PageViewProps) {
         </Info_Alert>
       )}
 
-      {/* Body: the sandboxed frame as a raised card on the paper */}
-      <div className="relative min-h-0 flex-1 p-3">
+      {/* Body: the sandboxed frame as a raised card on the paper; in design mode the comments sit beside it */}
+      <div className="relative flex min-h-0 flex-1 gap-3 p-3">
         {!hasContent ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
+          <div className="flex h-full flex-1 flex-col items-center justify-center gap-1 text-center">
             <span className="text-label font-medium text-foreground">{t('pages.noContentTitle')}</span>
             <span className="max-w-md text-label-sm text-tertiary">{t('pages.noContentDescription')}</span>
             <div className="mt-3 flex items-center gap-2">
@@ -458,30 +396,65 @@ export function PageView({ pageSlug }: PageViewProps) {
             </div>
           </div>
         ) : leaseError ? (
-          <div className="mx-auto max-w-xl pt-8">
+          <div className="mx-auto w-full max-w-xl pt-8">
             <Info_Alert variant="error" icon={<AlertTriangle className="h-4 w-4" />}>
               <Info_Alert.Title>{t('pages.loadFailed')}</Info_Alert.Title>
               <Info_Alert.Description className="break-all">{leaseError}</Info_Alert.Description>
             </Info_Alert>
-            <Button type="button" variant="secondary" className="mt-3" onClick={() => setLeaseRetry(n => n + 1)}>
+            <Button type="button" variant="secondary" className="mt-3" onClick={retryLease}>
               {t('common.retry')}
             </Button>
           </div>
-        ) : !leaseState || !snapshotReady || !activeWorkspaceId ? (
-          <div className="flex h-full items-center justify-center">
+        ) : !leaseState || !snapshot.ready || !activeWorkspaceId ? (
+          <div className="flex h-full flex-1 items-center justify-center">
             <LoadingIndicator label={t('common.loading')} />
           </div>
         ) : (
-          <div className="h-full w-full overflow-hidden rounded-lg shadow-elev-1">
-            <PageFrame
-              key={leaseState.lease.leaseId}
-              workspaceId={activeWorkspaceId}
-              page={page}
-              lease={leaseState.lease}
-              content={leaseState.content}
-              snapshot={snapshotState.data}
-            />
-          </div>
+          <>
+            {/* The frame fills this box, so design overlays are placed in frame coordinates */}
+            <div
+              ref={frameBoxRef}
+              className={cn(
+                'relative h-full min-w-0 flex-1 overflow-hidden rounded-lg shadow-elev-1',
+                designing && 'ring-2 ring-accent',
+              )}
+            >
+              <PageFrame
+                key={leaseState.lease.leaseId}
+                workspaceId={activeWorkspaceId}
+                page={page}
+                lease={leaseState.lease}
+                content={leaseState.content}
+                snapshot={snapshot.data}
+                design={designing ? design.frame : undefined}
+              />
+              {designing && !capturingDesign && (
+                <PageDesignStage
+                  session={design}
+                  compact={compact}
+                  onToggleComments={() => setCommentsOpen(open => !open)}
+                />
+              )}
+            </div>
+            {designing && (!compact || (commentsOpen && !capturingDesign)) && (
+              <DesignCommentsPanel
+                annotations={design.annotations}
+                activeId={design.activeId}
+                detachedIds={design.detachedIds}
+                note={design.note}
+                onNoteChange={design.setNote}
+                onOpen={id => {
+                  design.openAnnotation(id, { scroll: true })
+                  if (compact) setCommentsOpen(false)
+                }}
+                onRemove={design.removeAnnotation}
+                onSend={() => void handleSendDesign()}
+                sending={sendingDesign}
+                compact={compact}
+                onClose={() => setCommentsOpen(false)}
+              />
+            )}
+          </>
         )}
       </div>
 
@@ -492,11 +465,20 @@ export function PageView({ pageSlug }: PageViewProps) {
         onCancel={() => setConfirmingDelete(false)}
       />
 
+      <CreateGroupPopover
+        pending={pendingGroup}
+        onCreate={(name, pageIds) => {
+          setPendingGroup(null)
+          void runGroupCommand({ type: 'create', name, pageIds })
+        }}
+        onCancel={() => setPendingGroup(null)}
+      />
+
       {activeWorkspaceId && (
         <SharePageDialog
           workspaceId={activeWorkspaceId}
           page={page}
-          hasSnapshot={snapshotState.data !== null}
+          hasSnapshot={snapshot.data !== null}
           sharingEnabled={sharingEnabled}
           open={shareOpen}
           onOpenChange={setShareOpen}

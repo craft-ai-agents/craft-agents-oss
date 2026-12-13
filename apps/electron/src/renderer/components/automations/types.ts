@@ -231,6 +231,8 @@ export interface AutomationListItem {
   permissionMode?: PermissionMode
   /** Labels for prompt sessions */
   labels?: string[]
+  /** Project (`ProjectConfig.id`) the prompt sessions join */
+  projectId?: string
   /** Conditions that must pass before actions run */
   conditions?: AutomationConditionUI[]
   /** The actions this automation performs */
@@ -351,6 +353,15 @@ export function getEventDisplayName(event: AutomationTrigger): string {
   return EVENT_DISPLAY_NAMES[event] ?? event
 }
 
+/**
+ * Whether choosing a project means anything for this automation: the project is where its
+ * prompt actions' sessions go, so webhook/script-only automations don't get the choice, unless
+ * one already has a project (so it can be taken out).
+ */
+export function canSetAutomationProject(automation: Pick<AutomationListItem, 'actions' | 'projectId'>): boolean {
+  return !!automation.projectId || automation.actions.some(action => action.type === 'prompt')
+}
+
 /** Maps permission mode values to user-friendly labels */
 export const PERMISSION_DISPLAY_NAMES: Record<PermissionMode, string> = {
   'safe':      'Explore',
@@ -415,6 +426,7 @@ interface AutomationsConfigMatcher {
   timezone?: string
   permissionMode?: PermissionMode
   labels?: string[]
+  projectId?: unknown
   conditions?: AutomationConditionUI[]
   enabled?: boolean
   actions?: unknown[]
@@ -553,6 +565,8 @@ export function parseAutomationsConfig(json: unknown): AutomationListItem[] {
       const rawTopic = (matcher as { telegramTopic?: unknown }).telegramTopic
       const telegramTopic =
         typeof rawTopic === 'string' && rawTopic.trim().length > 0 ? rawTopic.trim() : undefined
+      const projectId =
+        typeof matcher.projectId === 'string' && matcher.projectId.trim().length > 0 ? matcher.projectId.trim() : undefined
 
       items.push({
         id: matcher.id ?? `${eventName}-${index}`,
@@ -566,6 +580,7 @@ export function parseAutomationsConfig(json: unknown): AutomationListItem[] {
         timezone: matcher.timezone,
         permissionMode: matcher.permissionMode,
         labels: matcher.labels,
+        projectId,
         conditions: matcher.conditions,
         actions,
         telegramTopic,

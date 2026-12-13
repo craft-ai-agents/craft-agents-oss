@@ -736,6 +736,12 @@ export interface TestLlmConnectionParams {
 export interface TestLlmConnectionResult {
   success: boolean
   error?: string
+  /**
+   * Set when the test passed on another model than the provider default it started with
+   * (no model was given and the key can't use the default). The setup saves it as the
+   * connection's default model.
+   */
+  model?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -904,6 +910,8 @@ export interface TestAutomationPayload {
   labels?: string[]
   /** Forwarded from the matcher; routes test-run sessions into a Telegram topic when paired. */
   telegramTopic?: string
+  /** Forwarded from the matcher; test-run sessions join the automation's project. */
+  projectId?: string
 }
 
 export type TestAutomationActionResult =

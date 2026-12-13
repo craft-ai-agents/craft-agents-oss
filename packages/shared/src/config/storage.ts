@@ -1997,6 +1997,13 @@ function withUpdatedModelEntry(
   if (connection.providerType === 'anthropic' && nextId === OPUS_48_ID) {
     return { ...getModelById(OPUS_48_ID)! };
   }
+  // A Pi model moved to its replacement takes the replacement's catalog entry, so the
+  // picker never shows the retired model's name (e.g. "Gemini 2.5 Flash") on the new id.
+  if (connection.providerType === 'pi') {
+    const replacement = getDefaultModelsForConnection(connection.providerType, connection.piAuthProvider)
+      .find((model): model is ModelDefinition => typeof model !== 'string' && model.id === nextId);
+    if (replacement) return { ...replacement };
+  }
   if (nextEntry.name && /Opus 4\.[56]/.test(nextEntry.name)) {
     nextEntry.name = displayNameForMigratedModel(nextId);
   }

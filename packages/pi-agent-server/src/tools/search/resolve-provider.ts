@@ -97,8 +97,9 @@ export interface ResolveSearchProviderOptions {
   piAuth?: SearchProviderAuthConfig;
   /**
    * Bare (no `pi/` prefix) model ID of the active session/connection. Used by the ChatGPT
-   * backend provider to search with a model the account actually supports, instead of a
-   * hardcoded one that may have been retired (craft-agents-oss#1023).
+   * backend and Google providers to search with a model the key or account actually
+   * supports, instead of a hardcoded one that may have been retired (craft-agents-oss#1023,
+   * craft-agents-oss#1191).
    */
   activeModel?: string;
   /**
@@ -151,7 +152,7 @@ export function resolveSearchProvider({ piAuth, activeModel, baseUrl }: ResolveS
 
   // Google → Gemini API with native Google Search grounding
   if (provider === 'google' && apiKey && nativeSearchOrigin('google', baseUrl)) {
-    return new GoogleSearchProvider(apiKey);
+    return new GoogleSearchProvider(apiKey, activeModel ? { model: activeModel } : undefined);
   }
 
   // Vercel AI Gateway is currently not wired to provider-native search routing.

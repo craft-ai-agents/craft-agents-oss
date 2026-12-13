@@ -23,6 +23,7 @@ export const KEYS = {
   chatGroupingMode: 'chat-grouping-mode', // How to group chats: 'date' | 'status'
   collapsedSessionGroups: 'collapsed-session-groups', // Collapsed group keys in session list
   collapsedSessionFamilies: 'collapsed-session-families', // Sessions whose sub-sessions are hidden (workspace-scoped via suffix)
+  collapsedPageGroups: 'collapsed-page-groups', // Collapsed groups in the Pages library (workspace-scoped via suffix)
 
   // Focus mode
   focusModeEnabled: 'focus-mode-enabled',

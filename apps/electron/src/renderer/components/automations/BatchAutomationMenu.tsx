@@ -6,18 +6,20 @@
  * works in both DropdownMenu and ContextMenu scenarios.
  *
  * Mirrors the BatchSessionMenu pattern with automation-specific actions:
- * Enable/Disable All and Delete.
+ * Enable/Disable All, Project and Delete.
  */
 
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAtomValue } from 'jotai'
-import { Power, PowerOff, Trash2 } from 'lucide-react'
+import { FolderKanban, Power, PowerOff, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useMenuComponents } from '@/components/ui/menu-context'
 import { automationSelection } from '@/hooks/useEntitySelection'
 import { automationsAtom } from '@/atoms/automations'
 import { useAppShellContext } from '@/context/AppShellContext'
+import { ProjectMenuItems } from '@/components/app-shell/ProjectMenuItems'
+import { canSetAutomationProject } from './types'
 
 const {
   useSelection: useAutomationSelection,
@@ -26,7 +28,7 @@ const {
 
 export function BatchAutomationMenu() {
   const { t } = useTranslation()
-  const { MenuItem, Separator } = useMenuComponents()
+  const { MenuItem, Separator, Sub, SubTrigger, SubContent } = useMenuComponents()
 
   const selectedIds = useAutomationSelectedIds()
   const { clearMultiSelect } = useAutomationSelection()
@@ -34,6 +36,7 @@ export function BatchAutomationMenu() {
 
   const {
     activeWorkspaceId,
+    projectMenuOptions = [],
   } = useAppShellContext()
 
   // Resolve selected automations metadata
@@ -67,6 +70,28 @@ export function BatchAutomationMenu() {
       : t('automations.batchDisabled', { count })
     )
   }, [activeWorkspaceId, selectedAutomations, allEnabled, clearMultiSelect, t])
+
+  // The selected automations a project applies to (those with prompt actions), and their
+  // project: an id, `null` = none of them has one, `undefined` = they differ
+  const projectTargets = useMemo(() => selectedAutomations.filter(canSetAutomationProject), [selectedAutomations])
+  const sharedProjectId = useMemo(() => {
+    const ids = new Set(projectTargets.map(a => a.projectId ?? null))
+    return ids.size === 1 ? [...ids][0] : undefined
+  }, [projectTargets])
+
+  // Batch project — sequential IPC, like the toggle (one read-modify-write of automations.json at a time)
+  const handleBatchSetProject = useCallback(async (projectId: string | null) => {
+    if (!activeWorkspaceId) return
+    const targets = projectTargets.filter(a => (a.projectId ?? null) !== projectId)
+    clearMultiSelect()
+    let moved = 0
+    for (const a of targets) {
+      await window.electronAPI.setAutomationProject(activeWorkspaceId, a.event, a.matcherIndex, projectId)
+        .then(() => { moved++ }, () => {})
+    }
+    if (moved < targets.length) toast.error(t('toast.failedToSetAutomationProject'))
+    if (moved > 0) toast(t('automations.batchMovedToProject', { count: moved }))
+  }, [activeWorkspaceId, projectTargets, clearMultiSelect, t])
 
   // Batch delete — sequential IPC in reverse matcherIndex order so earlier indices stay valid
   const handleBatchDelete = useCallback(async () => {
@@ -103,6 +128,24 @@ export function BatchAutomationMenu() {
         )}
         <span className="flex-1">{allEnabled ? t('automations.menuDisableAll') : t('automations.menuEnableAll')}</span>
       </MenuItem>
+
+      {/* Project for all of them */}
+      {activeWorkspaceId && projectMenuOptions.length > 0 && projectTargets.length > 0 && (
+        <Sub>
+          <SubTrigger className="pr-2">
+            <FolderKanban className="h-3.5 w-3.5" />
+            <span className="flex-1">{t('automations.menuProject')}</span>
+          </SubTrigger>
+          <SubContent>
+            <ProjectMenuItems
+              projects={projectMenuOptions}
+              activeProjectId={sharedProjectId}
+              onSelect={(projectId) => { void handleBatchSetProject(projectId) }}
+              menu={{ MenuItem, Separator }}
+            />
+          </SubContent>
+        </Sub>
+      )}
 
       <Separator />
 

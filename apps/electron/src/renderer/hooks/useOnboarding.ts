@@ -475,7 +475,9 @@ export function useOnboarding({
 
       const saved = await handleSaveConfig(data.apiKey, {
         baseUrl: data.baseUrl,
-        connectionDefaultModel: data.connectionDefaultModel,
+        // Without a model of the user's, the test may have passed on another model than the
+        // provider default (the key can't use the default): that one becomes the default.
+        connectionDefaultModel: data.connectionDefaultModel ?? testResult.model,
         models: data.models,
         piAuthProvider: data.piAuthProvider,
         modelSelectionMode: data.modelSelectionMode,

@@ -3,6 +3,7 @@ import * as React from "react"
 import { motion, type Variants } from "motion/react"
 import { ChevronRight } from "lucide-react"
 import { TWEEN } from "@craft-agent/ui/motion"
+import { useDraggable, useDroppable } from "@dnd-kit/core"
 
 import { cn } from "@/lib/utils"
 import {
@@ -84,7 +85,31 @@ export interface LinkItem {
   sortable?: SortableConfig
   // Optional element rendered after the title (e.g., label type icon), revealed on hover
   afterTitle?: React.ReactNode
+  // Drag-and-drop onto other rows (e.g. pages onto pages and folders): see SidebarRowDnd
+  dnd?: SidebarRowDnd
 }
+
+/**
+ * A row's part in drag-and-drop between rows. The ids are dnd-kit ids in the
+ * `DndContext` that wraps the sidebar; without one (or without
+ * `SidebarDndStateContext`) the row behaves like any other.
+ */
+export interface SidebarRowDnd {
+  /** The row can be picked up */
+  dragId?: string
+  /** Other rows can be dropped on it */
+  dropId?: string
+}
+
+/** What the owner of the sidebar's `DndContext` tells the rows. null = drag-and-drop is off. */
+export interface SidebarDndState {
+  /** `dragId` of the row being dragged (it dims) */
+  activeDragId: string | null
+  /** `dropId` of the row a drop would change something on (it highlights) */
+  hintedDropId: string | null
+}
+
+export const SidebarDndStateContext = React.createContext<SidebarDndState | null>(null)
 
 export interface SeparatorItem {
   id: string
@@ -164,6 +189,8 @@ const itemVariants: Variants = {
  * Drag-and-drop:
  * - Expandable items can opt-in to sortable (flat) DnD
  * - Uses @dnd-kit with DragOverlay portaled to document.body (no clipping)
+ * - Rows with `dnd` can be dragged onto each other (pages onto pages and folders); the
+ *   `DndContext` around the sidebar decides what a drop does
  */
 export function LeftSidebar({ links, isCollapsed: _isCollapsed, getItemProps, focusedItemId, isNested, depth = 0, className }: LeftSidebarProps) {
   let linkIndex = -1
@@ -198,8 +225,9 @@ export function LeftSidebar({ links, isCollapsed: _isCollapsed, getItemProps, fo
           const link = item
           const itemProps = getItemProps?.(link.id)
 
+          const Row = link.dnd ? SidebarDndRow : SidebarButton
           const buttonElement = (
-            <SidebarButton
+            <Row
               link={link}
               itemProps={itemProps}
               depth={depth}
@@ -533,6 +561,68 @@ const SidebarButton = React.forwardRef<HTMLButtonElement, SidebarButtonProps & R
     )
   }
 )
+
+SidebarButton.displayName = 'SidebarButton'
+
+type SidebarRowProps = SidebarButtonProps & React.ButtonHTMLAttributes<HTMLButtonElement>
+
+/**
+ * A row that takes part in drag-and-drop between rows (`link.dnd`): it can be
+ * picked up, dropped on, or both. The `DndContext` and what a drop means belong
+ * to whoever wraps the sidebar; this only wires the row and shows its state.
+ * No dnd-kit attributes are spread: they would replace the row's roving
+ * tabindex, and there is no keyboard sensor to serve.
+ */
+const SidebarDndRow = React.forwardRef<HTMLButtonElement, SidebarRowProps>(
+  ({ link, className, ...props }, forwardedRef) => {
+    const state = React.useContext(SidebarDndStateContext)
+    const { dragId, dropId } = link.dnd ?? {}
+    const fallbackId = `sidebar-row:${link.id}`
+    const draggable = useDraggable({ id: dragId ?? fallbackId, disabled: !state || !dragId })
+    const droppable = useDroppable({ id: dropId ?? fallbackId, disabled: !state || !dropId })
+
+    const setDragNode = draggable.setNodeRef
+    const setDropNode = droppable.setNodeRef
+    const setRef = React.useCallback(
+      (el: HTMLButtonElement | null) => {
+        setDragNode(el)
+        setDropNode(el)
+        if (typeof forwardedRef === 'function') forwardedRef(el)
+        else if (forwardedRef) forwardedRef.current = el
+      },
+      [setDragNode, setDropNode, forwardedRef],
+    )
+
+    // The drag listeners run after any handler the row already has (a context menu's).
+    const listeners: Record<string, (event: never) => void> = {}
+    if (state && dragId && draggable.listeners) {
+      const own = props as Record<string, unknown>
+      for (const [name, listener] of Object.entries(draggable.listeners)) {
+        const existing = own[name]
+        listeners[name] = (event: never) => {
+          if (typeof existing === 'function') existing(event)
+          listener(event)
+        }
+      }
+    }
+
+    return (
+      <SidebarButton
+        {...props}
+        {...listeners}
+        ref={setRef}
+        link={link}
+        data-dnd-drop={dropId}
+        className={cn(
+          className,
+          state && dragId && state.activeDragId === dragId && 'opacity-40',
+          state && dropId && state.hintedDropId === dropId && 'bg-accent-tint text-foreground ring-1 ring-inset ring-accent',
+        )}
+      />
+    )
+  },
+)
+SidebarDndRow.displayName = 'SidebarDndRow'
 
 /**
  * Helper to render icon - either component (function/forwardRef) or React element.

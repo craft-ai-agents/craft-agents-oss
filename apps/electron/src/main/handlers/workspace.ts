@@ -1,6 +1,7 @@
 import { RPC_CHANNELS } from '@craft-agent/shared/protocol'
 import type { RpcServer } from '@craft-agent/server-core/transport'
 import type { HandlerDeps } from './handler-deps'
+import { windowCaptureClip, type WindowRegionCapture } from '../../shared/window-capture'
 
 export const GUI_HANDLED_CHANNELS = [
   RPC_CHANNELS.remote.TEST_CONNECTION,
@@ -10,6 +11,7 @@ export const GUI_HANDLED_CHANNELS = [
   RPC_CHANNELS.window.CONFIRM_CLOSE,
   RPC_CHANNELS.window.CANCEL_CLOSE,
   RPC_CHANNELS.window.SET_TRAFFIC_LIGHTS,
+  RPC_CHANNELS.window.CAPTURE_REGION,
 ] as const
 
 /**
@@ -135,5 +137,26 @@ export function registerWorkspaceGuiHandlers(server: RpcServer, deps: HandlerDep
   server.handle(RPC_CHANNELS.window.SET_TRAFFIC_LIGHTS, (ctx, visible: boolean) => {
     if (!windowManager) return
     windowManager.setTrafficLightsVisible(ctx.webContentsId!, visible)
+  })
+
+  // A picture of a region of the calling window, as it is on screen. Only the caller's own window:
+  // the region is cut to its content, so nothing outside it can be captured.
+  server.handle(RPC_CHANNELS.window.CAPTURE_REGION, async (ctx, region: unknown): Promise<WindowRegionCapture | null> => {
+    const win = windowManager?.getWindowByWebContentsId(ctx.webContentsId!)
+    if (!win || win.isDestroyed() || !win.isVisible()) return null
+    const [width, height] = win.getContentSize()
+    const clip = windowCaptureClip(region, win.webContents.getZoomFactor(), { width, height })
+    if (!clip) return null
+    const image = await win.webContents.capturePage(clip)
+    if (image.isEmpty()) return null
+    const png = image.toPNG()
+    const zoom = win.webContents.getZoomFactor() || 1
+    return {
+      base64: png.toString('base64'),
+      mimeType: 'image/png',
+      width: Math.round(clip.width / zoom),
+      height: Math.round(clip.height / zoom),
+      bytes: png.length,
+    }
   })
 }

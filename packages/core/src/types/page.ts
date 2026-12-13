@@ -342,3 +342,40 @@ export interface PageConfig {
   /** claude.ai artifact pointer (absent = never published there) */
   claudeArtifact?: PageClaudeArtifactInfo;
 }
+
+// ============================================================================
+// Page groups (library organization)
+// ============================================================================
+
+/**
+ * A folder-like container in the Pages library. One level only: a group holds
+ * pages, never other groups, and a page is in at most one group.
+ */
+export interface PageGroup {
+  /** Stable id, e.g. pgrp_1a2b3c4d */
+  id: string;
+  name: string;
+  /** Page ids (`PageConfig.id`, never slugs) */
+  pageIds: string[];
+  createdAt: number;
+}
+
+/**
+ * Contents of pages/groups.json. Membership lives here and not in page.json,
+ * so one user action is one atomic write and filing a page does not bump its
+ * `updatedAt` or ride the refresh-completion signal.
+ */
+export interface PageGroupsFile {
+  schemaVersion: 1;
+  groups: PageGroup[];
+}
+
+/** One user action on the groups file (applied by `applyPageGroupCommand`). */
+export type PageGroupCommand =
+  /** New group holding the given pages (taken out of any group they were in) */
+  | { type: 'create'; name: string; pageIds: string[] }
+  | { type: 'rename'; groupId: string; name: string }
+  /** Remove the group; its pages return to the top level */
+  | { type: 'delete'; groupId: string }
+  /** Move pages into a group, or out of every group with `groupId: null` */
+  | { type: 'move'; pageIds: string[]; groupId: string | null };

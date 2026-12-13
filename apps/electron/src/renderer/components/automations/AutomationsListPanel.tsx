@@ -27,11 +27,12 @@ import { AutomationMenu } from './AutomationMenu'
 import { BatchAutomationMenu } from './BatchAutomationMenu'
 import { AutomationAvatar } from './AutomationAvatar'
 import { SendResourceToWorkspaceDialog } from '@/components/app-shell/SendResourceToWorkspaceDialog'
+import type { SessionMenuProjectOption } from '@/components/app-shell/ProjectMenuItems'
 import { useAppShellContext } from '@/context/AppShellContext'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { automationSelection } from '@/hooks/useEntitySelection'
-import { APP_EVENTS, AGENT_EVENTS, getEventDisplayName, type AutomationListItem, type AutomationListFilter } from './types'
+import { APP_EVENTS, AGENT_EVENTS, canSetAutomationProject, getEventDisplayName, type AutomationListItem, type AutomationListFilter } from './types'
 import { formatShortRelativeTime } from './utils'
 
 const {
@@ -57,6 +58,10 @@ interface AutomationItemProps {
   onTest: () => void
   onDuplicate: () => void
   onSendToWorkspace?: () => void
+  projects: SessionMenuProjectOption[]
+  /** Name of the automation's project, when it has one that exists */
+  projectName?: string
+  onSetProject?: (projectId: string | null) => void
 }
 
 function AutomationItem({
@@ -73,6 +78,9 @@ function AutomationItem({
   onTest,
   onDuplicate,
   onSendToWorkspace,
+  projects,
+  projectName,
+  onSetProject,
 }: AutomationItemProps) {
   const { t } = useTranslation()
   const handleClick = useCallback((e: React.MouseEvent) => {
@@ -113,6 +121,7 @@ function AutomationItem({
         automation.actions.some(a => a.type === 'prompt') ? t('automations.badgePrompt') : null,
         automation.actions.some(a => a.type === 'webhook') ? t('automations.badgeWebhook') : null,
         automation.actions.some(a => a.type === 'script') ? t('automations.badgeScript') : null,
+        projectName ?? null,
       ].filter(Boolean).join(' · ')}
       subtitleTrailing={automation.issues ? (
         // ml-auto: a status, so it sits on the row's right edge (the trailing slot is a left-filled 55% label budget)
@@ -142,6 +151,9 @@ function AutomationItem({
           onDuplicate={onDuplicate}
           onDelete={onDelete}
           onSendToWorkspace={onSendToWorkspace}
+          projects={projects}
+          projectId={automation.projectId}
+          onSetProject={onSetProject}
         />
       }
       contextMenuContent={isMultiSelectActive && isInMultiSelect ? <BatchAutomationMenu /> : undefined}
@@ -188,6 +200,10 @@ export interface AutomationsListPanelProps {
   onToggleAutomation?: (automationId: string) => void
   onTestAutomation?: (automationId: string) => void
   onDuplicateAutomation?: (automationId: string) => void
+  /** Put an automation's sessions in a project (`null` = no project) */
+  onSetAutomationProject?: (automationId: string, projectId: string | null) => void
+  /** Workspace projects, for the Project submenu and the row's project name */
+  projects?: SessionMenuProjectOption[]
   selectedAutomationId?: string | null
   workspaceRootPath?: string
   className?: string
@@ -201,6 +217,8 @@ export function AutomationsListPanel({
   onToggleAutomation,
   onTestAutomation,
   onDuplicateAutomation,
+  onSetAutomationProject,
+  projects = [],
   selectedAutomationId,
   workspaceRootPath,
   className,
@@ -225,6 +243,7 @@ export function AutomationsListPanel({
   } = useAutomationSelection()
 
   const fileIssues = useAtomValue(automationLoadIssuesAtom)
+  const projectNames = React.useMemo(() => new Map(projects.map(p => [p.id, p.name])), [projects])
   const banner = <NotRunningBanner fileIssues={fileIssues} hasRowIssues={automations.some(a => a.issues)} />
 
   const isSearchMode = searchActive && searchQuery.length >= 2
@@ -239,16 +258,17 @@ export function AutomationsListPanel({
     return automations
   }, [automations, automationFilter?.kind])
 
-  // Further filter by search query (name, summary, event display name)
+  // Further filter by search query (name, summary, event display name, project name)
   const searchFiltered = React.useMemo(() => {
     if (!isSearchMode) return categoryFiltered
     const q = searchQuery.toLowerCase()
     return categoryFiltered.filter(a =>
       a.name.toLowerCase().includes(q) ||
       a.summary.toLowerCase().includes(q) ||
-      getEventDisplayName(a.event).toLowerCase().includes(q)
+      getEventDisplayName(a.event).toLowerCase().includes(q) ||
+      (a.projectId ? projectNames.get(a.projectId)?.toLowerCase().includes(q) ?? false : false)
     )
-  }, [categoryFiltered, isSearchMode, searchQuery])
+  }, [categoryFiltered, isSearchMode, searchQuery, projectNames])
 
   // Sort: most recently executed first, never-run at the bottom
   const filteredAutomations = React.useMemo(() => {
@@ -353,6 +373,9 @@ export function AutomationsListPanel({
                   onToggleEnabled={() => onToggleAutomation?.(automation.id)}
                   onTest={() => onTestAutomation?.(automation.id)}
                   onDuplicate={() => onDuplicateAutomation?.(automation.id)}
+                  projects={projects}
+                  projectName={automation.projectId ? projectNames.get(automation.projectId) : undefined}
+                  onSetProject={onSetAutomationProject && canSetAutomationProject(automation) ? (projectId) => onSetAutomationProject(automation.id, projectId) : undefined}
                   onSendToWorkspace={hasOtherWorkspaces ? () => {
                     setSendResourceId(automation.id)
                     setSendResourceLabel(automation.name)

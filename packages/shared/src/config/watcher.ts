@@ -44,6 +44,8 @@ import { permissionsConfigCache, getAppPermissionsDir } from '../agent/permissio
 import { getWorkspacePath, getWorkspaceSourcesPath, getWorkspaceSkillsPath } from '../workspaces/storage.ts';
 import type { LoadedSkill } from '../skills/types.ts';
 import { loadWorkspacePages } from '../pages/storage.ts';
+import { loadPageGroups, PAGE_GROUPS_FILENAME } from '../pages/group-storage.ts';
+import { isValidPageSlug } from '../pages/validation.ts';
 import { loadSkill, loadAllSkills, invalidateSkillsCache, skillNeedsIconDownload, downloadSkillIcon } from '../skills/storage.ts';
 import {
   loadStatusConfig,
@@ -161,6 +163,8 @@ export interface ConfigWatcherCallbacks {
    * data/ churn (sqlite, snapshot tmp files) is deliberately NOT watched.
    */
   onPagesListChange?: (pages: import('../pages/types.ts').LoadedPage[]) => void;
+  /** Called when pages/groups.json changes (the library's page groups) */
+  onPageGroupsChange?: (groups: import('../pages/types.ts').PageGroup[]) => void;
 
   // Session callbacks
   /** Called when a session's JSONL header is modified externally (labels, name, flags, etc.) */
@@ -485,9 +489,19 @@ export class ConfigWatcher {
     // run's last write is page.json, so reacting to it (and nothing else)
     // means observers never see a half-written data/ directory. Slug-dir
     // add/remove also fires (page created/deleted externally).
+    //
+    // Directly under pages/ only two things matter: a page folder (its name is
+    // a valid slug) and groups.json. Anything else there (.DS_Store, the temp
+    // file of an atomic write) is ignored instead of reloading every page.
     if (parts[0] === 'pages' && parts.length >= 2) {
-      const file = parts[2];
-      if (parts.length === 2 || file === 'page.json') {
+      const entry = parts[1]!;
+      if (parts.length === 2) {
+        if (entry === PAGE_GROUPS_FILENAME) {
+          this.debounce('page-groups', () => this.handlePageGroupsChange());
+        } else if (isValidPageSlug(entry)) {
+          this.debounce('pages-dir', () => this.handlePagesChange());
+        }
+      } else if (parts[2] === 'page.json') {
         this.debounce('pages-dir', () => this.handlePagesChange());
       }
       return;
@@ -984,6 +998,18 @@ export class ConfigWatcher {
       this.callbacks.onPagesListChange(pages);
     } catch (error) {
       debug('[ConfigWatcher] Failed to reload pages:', error);
+    }
+  }
+
+  /** Handle a pages/groups.json change: reload the groups and hand them on. */
+  private handlePageGroupsChange(): void {
+    if (!this.callbacks.onPageGroupsChange) return;
+    try {
+      const { groups } = loadPageGroups(this.workspaceDir);
+      debug('[ConfigWatcher] page groups changed:', this.workspaceId, `(${groups.length} groups)`);
+      this.callbacks.onPageGroupsChange(groups);
+    } catch (error) {
+      debug('[ConfigWatcher] Failed to reload page groups:', error);
     }
   }
 

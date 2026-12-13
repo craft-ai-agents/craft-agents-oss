@@ -1969,7 +1969,7 @@ Examples:
   craft-cli run --workspace-dir .github/agents --source craft-public "Read the doc"
   craft-cli run --provider openai --model gpt-4o "Summarize this repo"
   OPENAI_API_KEY=sk-... craft-cli run --provider openai "Hello"
-  GOOGLE_API_KEY=... craft-cli run --provider google --model gemini-2.0-flash "Hello"
+  GOOGLE_API_KEY=... craft-cli run --provider google --model gemini-3.8-flash "Hello"
   DEEPSEEK_API_KEY=sk-... craft-cli run --provider deepseek --model deepseek-flash "Hello"
   echo "Analyze this code" | craft-cli run
   craft-cli ping

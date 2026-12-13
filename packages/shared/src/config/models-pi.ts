@@ -55,6 +55,11 @@ const PI_EXCLUDED_MODELS: Set<string> = new Set([
   'gemini-2.0-flash',
   'gemini-2.0-flash-lite',
 
+  // Shut down by Google on 2026-12-01 (requests route to other models, with breaking API
+  // changes). Stored ids migrate to Google's replacements via DEPRECATED_MODEL_REPLACEMENTS.
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+
   // Stale alias exposed by some SDK catalogs; fails at runtime in OpenAI API-key flow
   'codex-mini-latest',
 ]);

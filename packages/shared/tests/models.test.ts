@@ -140,6 +140,15 @@ describe('Opus registry', () => {
     expect(normalizeDeprecatedModelId('pi/deepseek-v4-flash-vision-exp')).toBe('pi/deepseek-flash');
     expect(normalizeDeprecatedModelId('deepseek-v4-pro')).toBe('deepseek-v4-pro');
   });
+
+  it("migrates Gemini 2.5 Flash/Pro, shut down on 2026-12-01, to Google's replacements (craft-agents-oss#1191)", () => {
+    expect(normalizeDeprecatedModelId('gemini-2.5-flash')).toBe('gemini-3.5-flash-lite');
+    expect(normalizeDeprecatedModelId('pi/gemini-2.5-flash')).toBe('pi/gemini-3.5-flash-lite');
+    expect(normalizeDeprecatedModelId('pi/gemini-2.5-pro')).toBe('pi/gemini-3.8-flash');
+    // Still served (to projects that used Gemini 2.5 before), and OpenRouter ids are their own.
+    expect(normalizeDeprecatedModelId('pi/gemini-2.5-flash-lite')).toBe('pi/gemini-2.5-flash-lite');
+    expect(normalizeDeprecatedModelId('pi/google/gemini-2.5-flash')).toBe('pi/google/gemini-2.5-flash');
+  });
 });
 
 describe('Sonnet registry', () => {

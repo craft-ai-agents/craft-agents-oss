@@ -232,4 +232,43 @@ describe('parseTestConnectionError', () => {
     const result = parseTestConnectionError('Something went wrong')
     expect(result).toBe('Something went wrong')
   })
+
+  // craft-agents-oss#1191: Google AI Studio setup said only "Model not found".
+  describe('names the model and tells it from a key problem', () => {
+    it("names the model from Google's 404", () => {
+      const result = parseTestConnectionError('404 models/gemini-2.5-flash is not found for API version v1beta, or is not supported for generateContent.')
+      expect(result).toBe('Model "gemini-2.5-flash" not found. The API key was accepted, but this model isn\'t available to it.')
+    })
+
+    it('names the tested model when the error does not', () => {
+      expect(parseTestConnectionError('404: model not found', { model: 'pi/gemini-4-hydrogen' }))
+        .toBe('Model "gemini-4-hydrogen" not found. The API key was accepted, but this model isn\'t available to it.')
+    })
+
+    it("maps Google's invalid key (a 400) to invalid API key", () => {
+      expect(parseTestConnectionError('400 API key not valid. Please pass a valid API key.', { model: 'gemini-4-hydrogen' }))
+        .toBe('Invalid API key')
+      expect(parseTestConnectionError('{"error":{"code":400,"details":[{"reason":"API_KEY_INVALID"}]}}')).toBe('Invalid API key')
+    })
+
+    it('says a quota of 0 is the plan leaving the model out, not a passing rate limit', () => {
+      const result = parseTestConnectionError('429 Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-4-carbon')
+      expect(result).toBe('Model "gemini-4-carbon" has no quota on this API key\'s plan. Enable billing for the key\'s project, or use another model.')
+      expect(parseTestConnectionError('429 Too Many Requests')).toContain('Rate limit')
+    })
+
+    it("classifies the provider's error, not the subprocess log after it", () => {
+      const msg = [
+        '429 Resource has been exhausted (e.g. check quota).',
+        '--- subprocess stderr (last ~8KB) ---',
+        '[queryLlm] API error in message_end: 404 models/gemini-2.5-flash is not found',
+      ].join('\n')
+      expect(parseTestConnectionError(msg)).toBe('Rate limit exceeded. Please try again.')
+    })
+
+    it('keeps the subprocess log out of unknown errors', () => {
+      const msg = 'Something went wrong\n--- subprocess stderr (last ~8KB) ---\nnoise'
+      expect(parseTestConnectionError(msg)).toBe('Something went wrong')
+    })
+  })
 })

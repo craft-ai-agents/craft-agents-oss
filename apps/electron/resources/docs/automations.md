@@ -107,8 +107,8 @@ Send a prompt to Craft Agent (creates a new session for scheduled prompts).
 {
   "type": "prompt",
   "prompt": "Quick code review of recent changes",
-  "llmConnection": "my-copilot-connection",
-  "model": "gemini-2.5-flash"
+  "llmConnection": "my-google-connection",
+  "model": "gemini-3.8-flash"
 }
 ```
 
@@ -534,6 +534,26 @@ Prompt actions can specify labels that will be applied to the session they creat
 ```
 
 This creates a session with the "Scheduled" and "morning-briefing" labels applied automatically.
+
+## Projects for Prompt Actions
+
+`projectId` puts the sessions an automation's prompt actions create in a workspace project. They start in the project's working directory (when it has one), get its context and memory, and are listed under the project.
+
+```json
+{
+  "name": "Weekly site report",
+  "cron": "0 9 * * 1",
+  "projectId": "proj_1a2b3c4d",
+  "actions": [
+    { "type": "prompt", "prompt": "Summarize last week's changes to the site" }
+  ]
+}
+```
+
+- The value is the project's `id` (`proj_…`) from `projects/<slug>/config.json`, not its slug or name. `craft-agent automation validate` warns about an id that names no project.
+- The project applies to every prompt action of the automation, test runs included. Webhook and script actions ignore it.
+- In the app, pick it in the automation's menu (**Project**) or on its detail page; the project's **Automations** tab lists the automations that use it.
+- A project that no longer exists is ignored (the session starts without one), and deleting a project removes it from its automations.
 
 ## Telegram Topic Routing
 

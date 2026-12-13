@@ -2,7 +2,7 @@ import { RPC_CHANNELS } from '@craft-agent/shared/protocol'
 import { getWorkspaceByNameOrId } from '@craft-agent/shared/config'
 import { pushTyped, type RpcServer } from '@craft-agent/server-core/transport'
 import type { HandlerDeps } from '../handler-deps'
-import type { PageActionRequest } from '@craft-agent/shared/pages'
+import type { PageActionRequest, PageGroupCommand } from '@craft-agent/shared/pages'
 import type { PageActionBroker, PageActionExecutors } from '@craft-agent/shared/pages'
 import { assertPageSourceUsable } from '../../pages/source-gate'
 
@@ -30,6 +30,8 @@ export const HANDLED_CHANNELS = [
   RPC_CHANNELS.pages.PUBLISH_CLAUDE_ARTIFACT,
   RPC_CHANNELS.pages.GET_THUMBNAIL,
   RPC_CHANNELS.pages.REGENERATE_THUMBNAIL,
+  RPC_CHANNELS.pages.GET_GROUPS,
+  RPC_CHANNELS.pages.GROUP_COMMAND,
 ] as const
 
 /** Cap on action response bodies returned to the renderer */
@@ -51,6 +53,12 @@ export function registerPagesHandlers(server: RpcServer, deps: HandlerDeps): voi
     const { loadWorkspacePages } = await import('@craft-agent/shared/pages')
     const pages = loadWorkspacePages(workspaceRootPath)
     pushTyped(server, RPC_CHANNELS.pages.CHANGED, { to: 'workspace', workspaceId }, workspaceId, pages)
+  }
+
+  async function broadcastGroupsChanged(workspaceId: string, workspaceRootPath: string): Promise<void> {
+    const { loadPageGroups } = await import('@craft-agent/shared/pages')
+    const { groups } = loadPageGroups(workspaceRootPath)
+    pushTyped(server, RPC_CHANNELS.pages.GROUPS_CHANGED, { to: 'workspace', workspaceId }, workspaceId, groups)
   }
 
   /**
@@ -240,8 +248,36 @@ export function registerPagesHandlers(server: RpcServer, deps: HandlerDeps): voi
     })
     deps.sessionManager.notifyConfigFileChange(workspace.rootPath, `pages/${pageSlug}/page.json`)
     await broadcastChanged(workspaceId, workspace.rootPath)
+    // The page left its group with the delete (deletePageWithUnpublish).
+    await broadcastGroupsChanged(workspaceId, workspace.rootPath)
     log.info(`Deleted page ${pageSlug}`)
     return { publicCopyMayRemain }
+  })
+
+  // ------------------------------------------------------------------
+  // Groups (library organization, pages/groups.json). The rules live in
+  // applyPageGroupCommand; a refused command rejects with its message.
+  // ------------------------------------------------------------------
+
+  // List the workspace's page groups
+  server.handle(RPC_CHANNELS.pages.GET_GROUPS, async (_ctx, workspaceId: string) => {
+    const workspace = getWorkspaceByNameOrId(workspaceId)
+    if (!workspace) return []
+    const { loadPageGroups } = await import('@craft-agent/shared/pages')
+    return loadPageGroups(workspace.rootPath).groups
+  })
+
+  // Apply one group command (create / rename / delete / move) and return the
+  // resulting groups. Read, apply and write happen without an await between
+  // them, so commands from several clients are applied one after another.
+  server.handle(RPC_CHANNELS.pages.GROUP_COMMAND, async (_ctx, workspaceId: string, command: PageGroupCommand) => {
+    const workspace = getWorkspaceByNameOrId(workspaceId)
+    if (!workspace) throw new Error(`Workspace not found: ${workspaceId}`)
+    const { runPageGroupCommand } = await import('@craft-agent/shared/pages')
+    const { groups } = runPageGroupCommand(workspace.rootPath, command)
+    pushTyped(server, RPC_CHANNELS.pages.GROUPS_CHANGED, { to: 'workspace', workspaceId }, workspaceId, groups)
+    log.info(`Page groups: ${command.type} in ${workspaceId} (${groups.length} groups)`)
+    return groups
   })
 
   // Read page content (for editing/inspection — rendering should use CREATE_LEASE)

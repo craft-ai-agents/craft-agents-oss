@@ -87,5 +87,8 @@ export type {
   PageClaudeArtifactInfo,
   PageThumbnailInfo,
   PageConfig,
+  PageGroup,
+  PageGroupsFile,
+  PageGroupCommand,
 } from './page.ts';
 

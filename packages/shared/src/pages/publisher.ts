@@ -29,6 +29,7 @@
 import type { PageConfig, PageShareInfo } from '@craft-agent/core';
 import { isPagesSharingEnabled } from '../feature-flags.ts';
 import { deletePage, loadPageConfig, setPageShareState } from './storage.ts';
+import { pruneWorkspacePageGroups } from './group-storage.ts';
 import { buildPageShareBundle, PageShareError } from './share-bundle.ts';
 
 /** Default publication API base (the agents-router forwards /p/* to the Worker) */
@@ -431,7 +432,8 @@ export interface DeletePageOutcome {
  * `delete_page` session tool — keep it that way so the two paths cannot
  * drift (unpublish-before-delete is a policy, not a handler detail).
  * Unpublish failures are logged and folded into `publicCopyMayRemain`,
- * never blocking the local delete.
+ * never blocking the local delete. The page also leaves its group
+ * (pages/groups.json).
  */
 export async function deletePageWithUnpublish(
   workspaceRootPath: string,
@@ -466,6 +468,15 @@ export async function deletePageWithUnpublish(
       wasShared
         ? `The page was unpublished, but deleting the local folder failed: ${detail}`
         : `Deleting the local page folder failed: ${detail}`,
+    );
+  }
+  // Take the page out of its group. Best effort: every reader ignores ids of
+  // pages that no longer exist, so a failed prune leaves nothing visible.
+  try {
+    pruneWorkspacePageGroups(workspaceRootPath);
+  } catch (error) {
+    options?.log?.(
+      `Pruning page groups after deleting ${pageSlug} failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
   return { publicCopyMayRemain };

@@ -1,6 +1,6 @@
 {
   "name": "@craft-agent/shared",
-  "version": "0.16.3",
+  "version": "0.16.4",
   "license": "Apache-2.0",
   "description": "Shared business logic for Craft Agents - agent, auth, config, credentials, MCP integration",
   "type": "module",
@@ -36,6 +36,7 @@
     "./projects/types": "./src/projects/types.ts",
     "./pages": "./src/pages/index.ts",
     "./pages/types": "./src/pages/types.ts",
+    "./pages/groups": "./src/pages/groups.ts",
     "./pages/data-store": "./src/pages/data-store.ts",
     "./pages/claude-artifact": "./src/pages/claude-artifact.ts",
     "./sources": "./src/sources/index.ts",

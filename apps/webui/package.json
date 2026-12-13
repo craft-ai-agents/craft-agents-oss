@@ -1,6 +1,6 @@
 {
   "name": "@craft-agent/webui",
-  "version": "0.16.3",
+  "version": "0.16.4",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

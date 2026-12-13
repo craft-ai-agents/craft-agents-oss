@@ -2,6 +2,7 @@ import { RPC_CHANNELS } from '@craft-agent/shared/protocol'
 import { getWorkspaceByNameOrId } from '@craft-agent/shared/config'
 import { pushTyped, type RpcServer } from '@craft-agent/server-core/transport'
 import type { HandlerDeps } from '../handler-deps'
+import { unbindProjectFromAutomations } from './automations'
 
 export const HANDLED_CHANNELS = [
   RPC_CHANNELS.projects.GET,
@@ -75,7 +76,7 @@ export function registerProjectsHandlers(server: RpcServer, deps: HandlerDeps): 
     return updated
   })
 
-  // Delete a project; unbinds projectId from any sessions that referenced it.
+  // Delete a project; unbinds projectId from any sessions, pages and automations that referenced it.
   server.handle(RPC_CHANNELS.projects.DELETE, async (_ctx, workspaceId: string, projectSlug: string) => {
     const workspace = getWorkspaceByNameOrId(workspaceId)
     if (!workspace) throw new Error(`Workspace not found: ${workspaceId}`)
@@ -91,9 +92,10 @@ export function registerProjectsHandlers(server: RpcServer, deps: HandlerDeps): 
     const touched = await unbindProjectFromSessions(workspace.rootPath, project.config.id)
     const { unbindProjectFromPages } = await import('@craft-agent/shared/pages')
     const touchedPages = unbindProjectFromPages(workspace.rootPath, project.config.id)
+    const touchedAutomations = await unbindProjectFromAutomations(workspace.rootPath, project.config.id)
     deleteProject(workspace.rootPath, projectSlug)
     await broadcastChanged(workspaceId, workspace.rootPath)
-    log.info(`Deleted project ${projectSlug} (unbound ${touched} sessions, ${touchedPages} pages)`)
+    log.info(`Deleted project ${projectSlug} (unbound ${touched} sessions, ${touchedPages} pages, ${touchedAutomations} automations)`)
   })
 
   // List assets in a project

@@ -130,6 +130,8 @@ export function createWebApi(options: WebApiOptions): {
 
     // Window management — no-ops or browser equivalents
     setTrafficLightsVisible: () => Promise.resolve(),
+    // A browser tab can't read its own pixels, least of all a sandboxed frame's
+    captureWindowRegion: () => Promise.resolve(null),
     closeWindow: () => Promise.resolve(),
     confirmCloseWindow: () => Promise.resolve(),
     cancelCloseWindow: () => Promise.resolve(),
