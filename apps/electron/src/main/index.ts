@@ -113,6 +113,7 @@ import { initNotificationService, initBadgeIcon, initInstanceBadge, updateBadgeC
 import { checkForUpdatesOnLaunch, setAutoUpdateEventSink, isUpdating, setBeforeUpdateQuitHook, setBeforeUpdateInstallHook, setInstallQuitFailedHook } from './auto-update'
 import type { EventSink } from '@craft-agent/server-core/transport'
 import { validateGitBashPath, checkVCRedistInstalled } from '@craft-agent/server-core/services'
+import { firstCertificateDer, isTrustedLocalServerCertificateError, normalizeOriginForCert } from './local-server-tls'
 
 // Initialize electron-log for renderer process support
 log.initialize()
@@ -243,16 +244,6 @@ void applyConfiguredProxySettings()
 // Only bypasses cert validation for the exact CRAFT_SERVER_URL origin — all other connections
 // use standard certificate verification. Without this, wss:// to self-signed servers fails with
 // ERR_CERT_AUTHORITY_INVALID because Chromium's WebSocket rejects untrusted certs.
-//
-// Electron's certificate-error always reports URLs with https:// scheme, so we normalize
-// wss:// → https:// (and ws:// → http://) to ensure origins compare correctly.
-function normalizeOriginForCert(urlStr: string): string {
-  const u = new URL(urlStr)
-  if (u.protocol === 'wss:') u.protocol = 'https:'
-  else if (u.protocol === 'ws:') u.protocol = 'http:'
-  return u.origin
-}
-
 if (process.env.CRAFT_SERVER_URL) {
   let serverOrigin: string | undefined
   try {
@@ -743,6 +734,31 @@ app.whenReady().then(async () => {
       moduleSink = instance.wsServer.push.bind(instance.wsServer)
       moduleClientResolver = resolveClientId
 
+      // Local windows connect to the embedded server on the protocol it actually
+      // serves. With TLS enabled, Chromium rejects the loopback wss handshake when
+      // the configured certificate is self-signed or issued for a hostname (e.g.
+      // *.ts.net) rather than 127.0.0.1. Trust it only for the exact loopback
+      // origin/port and the certificate loaded at startup.
+      if (tls) {
+        try {
+          const trustedOrigin = normalizeOriginForCert(`wss://127.0.0.1:${instance.port}`)
+          const trustedCertificateDer = firstCertificateDer(tls.cert)
+          app.on('certificate-error', (event, _webContents, url, _error, certificate, callback) => {
+            if (isTrustedLocalServerCertificateError(url, certificate.data, {
+              origin: trustedOrigin,
+              certificateDer: trustedCertificateDer,
+            })) {
+              event.preventDefault()
+              callback(true)
+              return
+            }
+            callback(false)
+          })
+        } catch (err) {
+          mainLog.error('[server-mode] Failed to prepare local TLS certificate trust:', err)
+        }
+      }
+
       // -----------------------------------------------------------------------
       // Messaging Gateway — attach the WS publisher, init local workspaces,
       // install the fan-out event sink. The handle was created inside
@@ -949,6 +965,9 @@ app.whenReady().then(async () => {
 
       ipcMain.on('__get-ws-port', (e) => {
         e.returnValue = instance.port
+      })
+      ipcMain.on('__get-ws-protocol', (e) => {
+        e.returnValue = instance.protocol
       })
       ipcMain.on('__get-ws-token', (e) => {
         e.returnValue = instance.token
