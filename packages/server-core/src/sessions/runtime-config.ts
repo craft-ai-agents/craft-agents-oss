@@ -28,6 +28,7 @@ function normalizeCustomModels(connection: LlmConnection): Array<Record<string, 
         id: model.id,
         contextWindow: model.contextWindow,
         supportsImages: typeof model.supportsImages === 'boolean' ? model.supportsImages : undefined,
+        reasoning: typeof model.reasoning === 'boolean' ? model.reasoning : undefined,
       })
     })
     .sort((a, b) => String(a.id).localeCompare(String(b.id)))

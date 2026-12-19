@@ -25,6 +25,12 @@ export interface CustomEndpointModelDefaults {
 export interface CustomEndpointModelOverrides {
   contextWindow?: number
   supportsImages?: boolean
+  /**
+   * Whether the endpoint model accepts a thinking/reasoning budget. Custom
+   * endpoints are opaque to us, so the user declares it per model. Defaults to
+   * false, which keeps previous behaviour for every existing connection.
+   */
+  reasoning?: boolean
 }
 
 export interface CustomEndpointModelEntry extends CustomEndpointModelOverrides {
@@ -35,6 +41,7 @@ export type CustomEndpointModelConfig = string | {
   id: string
   contextWindow?: number
   supportsImages?: boolean
+  reasoning?: boolean
 }
 
 /** Strip bare model IDs (remove pi/ prefix if present). */
@@ -58,6 +65,7 @@ export function normalizeCustomEndpointModelEntry(model: CustomEndpointModelConf
     id: stripPiPrefix(model.id),
     ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
     ...(model.supportsImages !== undefined ? { supportsImages: model.supportsImages } : {}),
+    ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),
   }
 }
 
@@ -100,7 +108,7 @@ export function buildCustomEndpointModelDef(
   return {
     id,
     name: id,
-    reasoning: false,
+    reasoning: overrides?.reasoning ?? false,
     input,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: overrides?.contextWindow ?? 131_072,

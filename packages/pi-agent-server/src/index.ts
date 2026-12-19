@@ -147,7 +147,9 @@ interface InitMessage {
   branchFromSessionPath?: string;
   branchFromSdkTurnId?: string;
   customEndpoint?: CustomEndpointConfig;
-  customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean }>;
+  customModels?: Array<
+    string | { id: string; contextWindow?: number; supportsImages?: boolean; reasoning?: boolean }
+  >;
   /** Compact once context reaches this many tokens (config.json `autoCompactWindow`). */
   autoCompactWindow?: number;
   /**
@@ -166,7 +168,9 @@ interface RuntimeConfigUpdateMessage {
   authType?: string;
   baseUrl?: string;
   customEndpoint?: CustomEndpointConfig;
-  customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean }>;
+  customModels?: Array<
+    string | { id: string; contextWindow?: number; supportsImages?: boolean; reasoning?: boolean }
+  >;
 }
 
 /** Messages from main process (stdin) */
@@ -499,10 +503,11 @@ function registerCustomEndpointModels(
 ): void {
   for (const m of models) {
     customEndpointModelIds.add(m.id);
-    if (m.contextWindow || m.supportsImages !== undefined) {
+    if (m.contextWindow || m.supportsImages !== undefined || m.reasoning !== undefined) {
       customModelOverrides.set(m.id, {
         ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
         ...(m.supportsImages !== undefined ? { supportsImages: m.supportsImages } : {}),
+        ...(m.reasoning !== undefined ? { reasoning: m.reasoning } : {}),
       });
     }
   }
