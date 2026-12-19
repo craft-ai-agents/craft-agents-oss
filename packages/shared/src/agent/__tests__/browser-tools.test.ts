@@ -5,7 +5,7 @@
  * and that it delegates correctly to BrowserPaneFns callbacks via CLI commands.
  */
 
-import { describe, it, expect, beforeEach } from 'bun:test'
+import { describe, it, expect, beforeEach, jest } from 'bun:test'
 import { createBrowserTools, type BrowserPaneFns } from '../browser-tools'
 
 // ============================================================================
@@ -1085,6 +1085,40 @@ describe('createBrowserTools', () => {
       mockFns.evaluate = async () => ({ key: 'value' })
       const result = await executeTool(tools, 'browser_tool', { command: 'evaluate 1+1' })
       expect(result.content[0].text).toContain('"key"')
+    })
+
+    it('times out an unresolved evaluate without retrying or continuing the batch', async () => {
+      const calls: string[] = []
+      mockFns.evaluate = (expression) => {
+        calls.push(expression)
+        return new Promise(() => {})
+      }
+
+      jest.useFakeTimers()
+      try {
+        const pending = executeTool(tools, 'browser_tool', {
+          command: 'evaluate waitForImage(); evaluate submit()',
+        })
+        expect(jest.getTimerCount()).toBe(1)
+        jest.advanceTimersByTime(60_000)
+        const result = await pending
+        expect(result.isError).toBe(true)
+        expect(result.content[0].text).toContain('timed out after 60 seconds')
+        expect(result.content[0].text).toContain('may still be running')
+        expect(result.content[0].text).not.toContain('waitForImage')
+        expect(calls).toEqual(['waitForImage()'])
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    it('preserves evaluate errors that arrive before the timeout', async () => {
+      mockFns.evaluate = async () => { throw new Error('Image failed to load') }
+      const result = await executeTool(tools, 'browser_tool', {
+        command: ['evaluate', 'loadImage()'],
+      })
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('Image failed to load')
     })
 
     it('preserves quoted evaluate expressions with semicolons', async () => {
