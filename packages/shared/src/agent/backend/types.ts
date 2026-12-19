@@ -356,6 +356,21 @@ export interface PendingSteer extends RedirectMetadata {
   message: string;
 }
 
+/**
+ * Session state an agent keeps only in memory, handed to the session's next agent when the host
+ * replaces it (an idle release, a runtime restart, an account switch). The next agent resumes the
+ * same conversation, so the user's "Always Allow" answers and what the model has already been told
+ * about sources still hold. Never persisted: an app restart starts clean.
+ */
+export interface AgentCarryOverState {
+  /** "Always Allow" command keys (PermissionManager.remember). */
+  alwaysAllowedCommands: string[];
+  /** "Always Allow" network domains. */
+  alwaysAllowedDomains: string[];
+  /** Sources already introduced to the model (SourceManager seen markers). */
+  seenSources: { known: string[]; featuresShown: string[] };
+}
+
 export interface AgentBackend {
   // ============================================================
   // Chat & Lifecycle
@@ -555,6 +570,12 @@ export interface AgentBackend {
 
   /** Whether this backend supports session branching */
   readonly supportsBranching: boolean;
+
+  /** In-memory session state for the agent that replaces this one (see AgentCarryOverState). */
+  getCarryOverState?(): AgentCarryOverState;
+
+  /** Take over the state the session's previous agent returned from getCarryOverState(). */
+  restoreCarryOverState?(state: AgentCarryOverState): void;
 
   // ============================================================
   // Source Management

@@ -43,3 +43,10 @@ jobs:
 
       - name: Run validation suite
         run: bun run validate:ci
+
+      # Same command as Dockerfile.server. The WebUI bundle stubs Node built-ins, so a Node-only
+      # import reaching it failed only in the release's Docker job (v0.16.5).
+      - name: Build WebUI
+        run: bunx vite build --config apps/webui/vite.config.ts
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096

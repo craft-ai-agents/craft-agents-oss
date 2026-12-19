@@ -217,6 +217,23 @@ describe('BaseAgent', () => {
       // Should not throw
       agent.dispose();
     });
+
+    it('hands "Always Allow" answers and seen sources to the agent that replaces it', () => {
+      agent.getPermissionManager().remember({ kind: 'command', key: 'git status' });
+      agent.getPermissionManager().remember({ kind: 'domains', domains: ['example.com'] });
+      agent.getSourceManager().markSourceSeen('github');
+      const state = agent.getCarryOverState();
+      agent.destroy();
+      // destroy() forgets them: without the hand-over a released session asked again
+      expect(agent.getPermissionManager().isCommandWhitelisted('git status')).toBe(false);
+
+      const next = new TestAgent(createMockBackendConfig());
+      next.restoreCarryOverState(state);
+      expect(next.getPermissionManager().isCommandWhitelisted('git status')).toBe(true);
+      expect(next.getPermissionManager().isDomainWhitelisted('example.com')).toBe(true);
+      expect(next.getCarryOverState().seenSources.known).toEqual(['github']);
+      next.destroy();
+    });
   });
 
   describe('Callbacks', () => {

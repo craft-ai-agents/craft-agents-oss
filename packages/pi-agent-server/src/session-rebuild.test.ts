@@ -64,16 +64,16 @@ class Server {
   }
 }
 
-function init(sessionPath: string, branch?: { fromSessionPath: string; turnId?: string }) {
+function init(sessionPath: string, branch?: { fromSessionPath: string; turnId?: string }, cwd = scratchDir) {
   return {
     type: 'init',
     apiKey: '',
-    cwd: scratchDir,
+    cwd,
     thinkingLevel: 'off',
     workspaceRootPath: scratchDir,
     sessionId: 'session-rebuild-test',
     sessionPath,
-    workingDirectory: scratchDir,
+    workingDirectory: cwd,
     plansFolderPath: join(scratchDir, 'plans'),
     providerType: 'pi',
     branchFromSessionPath: branch?.fromSessionPath,
@@ -82,6 +82,13 @@ function init(sessionPath: string, branch?: { fromSessionPath: string; turnId?: 
 }
 
 const tool = (name: string) => ({ name, description: `Tool ${name}`, inputSchema: { type: 'object', properties: {} } });
+
+const user = (text: string) => ({ role: 'user' as const, content: [{ type: 'text' as const, text }], timestamp: Date.now() });
+const assistant = (text: string) => ({
+  role: 'assistant' as const, content: [{ type: 'text' as const, text }], api: 'anthropic-messages', provider: 'anthropic', model: 'm',
+  usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  stopReason: 'stop' as const, timestamp: Date.now(),
+});
 
 /** The texts of the messages the model gets when the session in `sessionPath` is opened. */
 function contextTexts(sessionPath: string): string[] {
@@ -114,12 +121,6 @@ describe('Pi session rebuilds', () => {
   it('forks a branch from its parent once, and keeps the cutoff when it is opened again', async () => {
     const parentPath = join(scratchDir, 'parent');
     const parent = SessionManager.continueRecent(scratchDir, join(parentPath, '.pi-sessions'));
-    const user = (text: string) => ({ role: 'user' as const, content: [{ type: 'text' as const, text }], timestamp: Date.now() });
-    const assistant = (text: string) => ({
-      role: 'assistant' as const, content: [{ type: 'text' as const, text }], api: 'anthropic-messages', provider: 'anthropic', model: 'm',
-      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      stopReason: 'stop' as const, timestamp: Date.now(),
-    });
     parent.appendMessage(user('Parent question'));
     const anchor = parent.appendMessage(assistant('Answer the branch starts from') as never);
     parent.appendMessage(user('Later parent question'));
@@ -144,4 +145,26 @@ describe('Pi session rebuilds', () => {
     expect(readdirSync(join(branchPath, '.pi-sessions'))).toHaveLength(1);
     expect(contextTexts(branchPath)).toEqual(['Parent question', 'Answer the branch starts from']);
   }, WAIT_MS * 3);
+
+  // Pi's continueRecent() only takes a file whose header names the current cwd from a custom
+  // session dir, so a chat whose working folder changed restarted as a new, empty session.
+  it('resumes its own session after the working folder changed', async () => {
+    const sessionPath = join(scratchDir, 'moved');
+    const folderA = join(scratchDir, 'folder-a');
+    const folderB = join(scratchDir, 'folder-b');
+    mkdirSync(folderA);
+    mkdirSync(folderB);
+    const earlier = SessionManager.continueRecent(folderA, join(sessionPath, '.pi-sessions'));
+    earlier.appendMessage(user('Question asked in folder A'));
+    earlier.appendMessage(assistant('Answer from folder A') as never);
+
+    const server = new Server();
+    server.send(init(sessionPath, undefined, folderB));
+    server.send({ type: 'ensure_session_ready', id: 'e1' });
+    await server.waitFor('"type":"ensure_session_ready_result"');
+    server.stop();
+
+    expect(server.output).toContain(`"sessionId":"${earlier.getSessionId()}"`);
+    expect(readdirSync(join(sessionPath, '.pi-sessions'))).toHaveLength(1);
+  }, WAIT_MS * 2);
 });

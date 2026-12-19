@@ -17,7 +17,7 @@
 import http from 'node:http';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
-import { mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 // Pi SDK
@@ -117,6 +117,7 @@ import type { PiCompactResult, PiContextUsagePayload, PiLargeResultGateRequest, 
 import { createLargeResultGateClient } from './large-result-gate.ts';
 import type { PiCredential } from './adapt-credential.ts';
 import { resolveCraftAgentDir } from './agent-dir.ts';
+import { findMostRecentSessionFile, openCraftPiSession } from './session-resume.ts';
 import { regionalProviderBaseUrl, toPiProviderId } from '../../shared/src/config/pi-provider-ids.ts';
 import { providerEndpointEnv } from './provider-endpoint-env.ts';
 
@@ -358,21 +359,6 @@ function debugLog(message: string): void {
 // main process for the parts the agent's intent needs before summarizing.
 const largeResultGate = createLargeResultGateClient(send);
 setLargeResultFilter(largeResultGate.filter);
-
-/** Find the most recent .jsonl session file in a directory. */
-function findMostRecentSessionFile(sessionDir: string): string | null {
-  if (!existsSync(sessionDir)) return null;
-  let best: { path: string; mtime: number } | null = null;
-  for (const entry of readdirSync(sessionDir)) {
-    if (!entry.endsWith('.jsonl')) continue;
-    const fullPath = join(sessionDir, entry);
-    const mtime = statSync(fullPath).mtimeMs;
-    if (!best || mtime > best.mtime) {
-      best = { path: fullPath, mtime };
-    }
-  }
-  return best?.path ?? null;
-}
 
 // ============================================================
 // Callback Server (for call_llm from session MCP server)
@@ -704,7 +690,7 @@ async function ensureSession(): Promise<AgentSession> {
   if (initConfig.sessionPath) {
     // Session resume: use a per-Craft-session directory so the Pi SDK can
     // persist and resume its own session across subprocess restarts.
-    // continueRecent() loads the existing session if one exists, otherwise
+    // openCraftPiSession() loads the existing session if one exists, otherwise
     // creates a new one — so this handles both first-run and resume.
     const sessionDir = join(initConfig.sessionPath, '.pi-sessions');
     mkdirSync(sessionDir, { recursive: true });
@@ -741,7 +727,7 @@ async function ensureSession(): Promise<AgentSession> {
 
       sessionOptions.sessionManager = forkedSessionManager;
     } else {
-      sessionOptions.sessionManager = PiSessionManager.continueRecent(cwd, sessionDir);
+      sessionOptions.sessionManager = openCraftPiSession(cwd, sessionDir);
     }
 
   }

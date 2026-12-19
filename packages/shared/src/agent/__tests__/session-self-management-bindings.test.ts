@@ -104,6 +104,23 @@ describe('Pi session self-management regression (#511)', () => {
     const statusResolved = ctx.resolveStatus!('active');
     expect(statusResolved.resolved).toBe('active');
   });
+
+  it('list_sessions hands its filters, archived included, to the session layer', async () => {
+    const ctx = createBaseContext(sessionId);
+    attachSessionSelfManagementBindings(ctx, sessionId);
+    const received: unknown[] = [];
+    registerSessionScopedToolCallbacks(sessionId, {
+      listSessionsFn: (options) => {
+        received.push(options);
+        return { total: 0, returned: 0, sessions: [] };
+      },
+    });
+
+    const listHandler = SESSION_TOOL_REGISTRY.get('list_sessions')!.handler!;
+    const result = await listHandler(ctx, { archived: true, label: 'report' });
+    expect(result.isError).toBeFalsy();
+    expect(received).toEqual([expect.objectContaining({ archived: true, label: 'report' })]);
+  });
 });
 
 // ============================================================

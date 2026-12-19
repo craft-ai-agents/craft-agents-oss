@@ -1355,8 +1355,10 @@ export class ClaudeAgent extends BaseAgent {
       const options: Options = {
         ...getDefaultOptions(this.config.envOverrides, this.connectionEnv ?? undefined),
         model: effectiveModel,
-        // Compact earlier than the SDK default (the model's full window, 1M on first-party Opus even
-        // without the [1m] suffix): every call re-reads the whole context. Subagents inherit it.
+        // Compact earlier than the SDK default (near the model's full window, 1M on first-party Opus
+        // even without the [1m] suffix; SDK 0.3.334 is rolling out ~400K for most 1M models): every
+        // call re-reads the whole context. Subagents inherit it. Sent in the initialize request
+        // (`settingsDelivery` in getDefaultOptions).
         ...(this.config.autoCompactWindow ? { settings: { autoCompactWindow: this.config.autoCompactWindow } } : {}),
         // Capture stderr from SDK subprocess for error diagnostics
         // This helps identify why sessions fail with "process exited with code 1"

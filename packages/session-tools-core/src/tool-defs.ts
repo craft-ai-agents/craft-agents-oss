@@ -364,6 +364,7 @@ export const ListSessionsSchema = z.object({
   status: z.string().optional().describe('Filter by status'),
   label: z.string().optional().describe('Filter by label'),
   search: z.string().optional().describe('Substring match on session name'),
+  archived: z.boolean().optional().describe('true lists only archived sessions; omit (or false) for sessions that are not archived, as the app lists them'),
   sortBy: z.enum(['recent', 'name', 'status']).optional().describe('Sort order (default: recent)'),
   limit: z.number().optional().describe('Max sessions to return (default 20, max 100)'),
   offset: z.number().optional().describe('Skip first N results (for pagination)'),
@@ -718,13 +719,14 @@ This changes state on GitHub and can lead to the PR merging without further acti
 
   get_session_info: `Get metadata about the current session or a specific session by ID.
 
-Returns labels, status, name, permission mode, projectId (if the session is bound to a project), parentSessionId (for a sub-session), workingDirectory, and other details.
+Returns labels, status, name, permission mode, projectId (if the session is bound to a project), parentSessionId (for a sub-session), workingDirectory, archived (for an archived session), and other details. isActive is false while the session's agent is not running; an idle session's agent is stopped and starts again with its next message.
 For a task's session (a Tasks board item, e.g. one create_task made), \`task\` holds the task itself: goal, acceptance criteria, subtasks and the path of its task.yaml. Read it before working on a task.
 Call with no arguments to introspect your own session state.`,
 
   list_sessions: `List sessions in the workspace. Returns total count + paginated results.
 
 Use filters (status, label, search) to narrow results instead of fetching everything. Default limit is 20 sessions.
+Archived sessions are left out, as in the app's session list; pass archived: true to list only archived ones (they carry archived: true).
 Sessions of a Tasks board item carry taskSlug; sub-sessions carry parentSessionId.
 Use get_session_info for full details on a specific session (list-then-detail pattern), including a task's goal and subtasks.`,
 

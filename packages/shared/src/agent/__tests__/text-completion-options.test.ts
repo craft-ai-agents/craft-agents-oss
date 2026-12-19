@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { getTextCompletionOptions } from '../options.ts';
+import { getDefaultOptions, getTextCompletionOptions } from '../options.ts';
 
 // getDefaultOptions repairs ~/.claude.json on first use; point HOME at a scratch
 // directory so the test never touches the developer's real Claude config.
@@ -36,5 +36,14 @@ describe('getTextCompletionOptions', () => {
   it('keeps the subprocess env built from the overrides', () => {
     const options = getTextCompletionOptions({ ANTHROPIC_API_KEY: 'test-key' });
     expect(options.env?.ANTHROPIC_API_KEY).toBe('test-key');
+  });
+});
+
+describe('getDefaultOptions', () => {
+  // SDK >=0.3.345 warns about argv delivery when pathToClaudeCodeExecutable is set (packaged
+  // builds) and settingsDelivery is not, and a later release will change the default.
+  it('delivers inline settings in the initialize request', () => {
+    expect(getDefaultOptions().settingsDelivery).toBe('initialize');
+    expect(getTextCompletionOptions().settingsDelivery).toBe('initialize');
   });
 });

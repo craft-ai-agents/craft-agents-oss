@@ -34,6 +34,7 @@ import type { ApiServerConfig } from '../mcp/mcp-pool.ts';
 
 import type {
   AgentBackend,
+  AgentCarryOverState,
   ChatOptions,
   PermissionCallback,
   PlanCallback,
@@ -681,6 +682,25 @@ export abstract class BaseAgent implements AgentBackend {
    */
   getPermissionManager(): PermissionManager {
     return this.permissionManager;
+  }
+
+  /**
+   * In-memory session state for the agent that replaces this one: destroy() clears the "Always
+   * Allow" answers and seen-source markers, which still hold for the resumed conversation.
+   */
+  getCarryOverState(): AgentCarryOverState {
+    return {
+      alwaysAllowedCommands: [...this.permissionManager.getWhitelistedCommands()],
+      alwaysAllowedDomains: [...this.permissionManager.getWhitelistedDomains()],
+      seenSources: this.sourceManager.getSeenSources(),
+    };
+  }
+
+  /** Take over the state the session's previous agent returned from getCarryOverState(). */
+  restoreCarryOverState(state: AgentCarryOverState): void {
+    for (const command of state.alwaysAllowedCommands) this.permissionManager.whitelistCommand(command);
+    for (const domain of state.alwaysAllowedDomains) this.permissionManager.whitelistDomain(domain);
+    this.sourceManager.restoreSeenSources(state.seenSources);
   }
 
   /**

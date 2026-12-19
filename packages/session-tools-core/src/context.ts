@@ -858,7 +858,10 @@ export interface SessionInfo {
   parentSessionId?: string;
   llmConnection?: string;
   model?: string;
+  /** Whether the session's agent runtime is up; an idle session's is released, and its next message starts it again */
   isActive: boolean;
+  /** Set when the session is archived */
+  archived?: boolean;
   /** The task the session belongs to (its own session, or a subtask's) */
   task?: SessionTaskInfo;
 }
@@ -984,6 +987,8 @@ export interface SessionListItem {
   parentSessionId?: string;
   /** Set for a task's sessions: get_session_info returns the task's content */
   taskSlug?: string;
+  /** Set for an archived session (listed only with `archived: true`) */
+  archived?: boolean;
 }
 
 /** Options for list_sessions filtering and pagination. */
@@ -991,6 +996,8 @@ export interface ListSessionsOptions {
   status?: string;
   label?: string;
   search?: string;
+  /** true: archived sessions only; omitted or false: sessions that are not archived, as the app lists them */
+  archived?: boolean;
   sortBy?: 'recent' | 'name' | 'status';
   limit?: number;
   offset?: number;

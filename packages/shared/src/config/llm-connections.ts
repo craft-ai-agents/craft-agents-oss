@@ -675,7 +675,8 @@ export function getModelsForProviderType(providerType: LlmProviderType, piAuthPr
  * and orders the model lists Craft stores (sortPiModelsByPreference), so it is also
  * the order of the model menu: keep a provider's current generation together.
  *
- * Format: bare model IDs (without pi/ prefix). Matched against pi/{id} or pi/{id}-*.
+ * Format: bare model IDs (without pi/ prefix). Matched against pi/{id} and its dated
+ * snapshots (see preferredModelRank).
  */
 export const PI_PREFERRED_DEFAULTS: Record<string, string[]> = {
   // TODO(opus-4.6-sunset): drop 'claude-opus-4-6' from anthropic and amazon-bedrock
@@ -683,10 +684,13 @@ export const PI_PREFERRED_DEFAULTS: Record<string, string[]> = {
   // Opus 5.5 (in the Pi catalog since SDK 0.87.1) is the default for new
   // connections, matching the Claude Agent SDK path; older Opus generations follow.
   anthropic: ['claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-5-5', 'claude-haiku-4-5'],
-  // The newest Astra is the default for new connections, on the API-key and the
-  // ChatGPT-account (openai-codex) flows alike: GPT-6.2 Astra since Pi 1.6.0
-  // (cheaper than GPT-6 Astra), then GPT-6.2 Sol, then the previous generation.
-  openai: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
+  // The newest Astra is the default for new API-key connections: GPT-6.3 Astra since
+  // Pi 1.10.0 (the price of GPT-6.2 Astra), then GPT-6.2 Sol, then the previous generation.
+  openai: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
+  // ChatGPT accounts stay on GPT-6.2 Astra. Pi 1.10.0 lists GPT-6.3 Astra for them too, but
+  // the ChatGPT backend refuses it ("The 'gpt-6.3-astra' model is not supported when using
+  // Codex with a ChatGPT account", ChatGPT Plus, 2026-12-16; OpenAI's rollout to ChatGPT is
+  // staged). Unranked, it sits at the end of the model menu: rank it once ChatGPT serves it.
   'openai-codex': ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
   // Only models Google's deprecations page lists as stable with no shutdown date: the
   // connection-setup test and every new Google connection start on the first one, and the
@@ -733,8 +737,17 @@ export const PI_PREFERRED_MINI_MODELS: Record<string, string[]> = {
 };
 
 /**
- * Index of a model id in a preferred list (bare ids, `pi/` optional, `{id}-*`
- * snapshots and Bedrock inference profiles match their bare id), or -1.
+ * `{id}-<date>…`: a dated snapshot of `id` (`claude-haiku-4-5-20251001`, `gpt-4o-2024-08-06`).
+ * Any other suffix names another model: `gpt-5-pro`, `gpt-4o-mini` and Pi 1.10's
+ * `gpt-6.2-astra-healthcare` are not `gpt-5`, `gpt-4o` or `gpt-6.2-astra`.
+ */
+function isDatedSnapshotOf(candidate: string, id: string): boolean {
+  return candidate.startsWith(`${id}-`) && /^\d{4}-?\d{2}-?\d{2}(?:$|[-:@])/.test(candidate.slice(id.length + 1))
+}
+
+/**
+ * Index of a model id in a preferred list (bare ids, `pi/` optional, dated snapshots
+ * and Bedrock inference profiles match their bare id), or -1.
  */
 export function preferredModelRank(id: string, preferred: readonly string[]): number {
   const bare = id.startsWith('pi/') ? id.slice(3) : id
@@ -743,8 +756,10 @@ export function preferredModelRank(id: string, preferred: readonly string[]): nu
   // and letting a retired snapshot (e.g. claude-opus-4-5-20251101) inherit its
   // replacement's rank made the stable sort pick it as the connection default.
   if (normalizeDeprecatedModelId(bare) !== bare) return -1
+  // Only dated snapshots share their model's rank: with any `{id}-*` the healthcare,
+  // pro and mini variants were listed among the current models in the model menu.
   const matchIndex = (candidate: string): number =>
-    preferred.findIndex(p => candidate === p || candidate.startsWith(`${p}-`))
+    preferred.findIndex(p => candidate === p || isDatedSnapshotOf(candidate, p))
   const direct = matchIndex(bare)
   if (direct >= 0) return direct
   // Bedrock: reverse-map the native inference-profile ID to bare, then match

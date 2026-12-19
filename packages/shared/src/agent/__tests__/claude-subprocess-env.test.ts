@@ -136,8 +136,13 @@ describe('buildClaudeSubprocessEnv', () => {
       while (end < bytes.length && isNameByte(bytes[end]!)) end++;
       if (end > at + prefix.length) names.add(bytes.toString('latin1', at, end));
     }
-    const switches = [...names].filter((name) => !CLI_FEATURE_FLAGS.includes(name));
-    expect(switches).toContain('CLAUDE_CODE_USE_BEDROCK');
-    expect(switches.filter((name) => !(CLAUDE_AUTH_ENV_KEYS as readonly string[]).includes(name))).toEqual([]);
+    expect([...names]).toContain('CLAUDE_CODE_USE_BEDROCK');
+    // Claude Code 2.1.346 also stores names back to back (`CLAUDE_CODE_USE_BEDROCKCLAUDE_CODE_USE_FOUNDRY…`),
+    // so a run may hold several. One that starts with a known name goes on with the next name, never with
+    // `_`: `CLAUDE_CODE_USE_BEDROCK_X` is a new switch, not Bedrock.
+    const knownNames = [...(CLAUDE_AUTH_ENV_KEYS as readonly string[]), ...CLI_FEATURE_FLAGS];
+    const startsWithKnownName = (run: string) => knownNames.some((name) =>
+      run.startsWith(name) && (run.length === name.length || run[name.length] !== '_'));
+    expect([...names].filter((run) => !startsWithKnownName(run))).toEqual([]);
   });
 });

@@ -48,6 +48,11 @@ export interface ServerBootstrapOptions<TSessionManager, THandlerDeps> {
   serverVersion?: string
   /** TLS configuration. When provided, the server listens on wss:// instead of ws://. */
   tls?: WsRpcTlsOptions
+  /**
+   * The desktop windows connect with plain ws://127.0.0.1: keep that open whatever `rpcHost`/`tls`
+   * are (`WsRpcServerOptions.localWsClients`; the port is `ServerInstance.localPort`).
+   */
+  localWsClients?: boolean
   /** Cookie-based session validator for web UI auth on WebSocket upgrade. */
   validateSessionCookie?: (cookieHeader: string | null) => Promise<boolean>
   /**
@@ -71,6 +76,8 @@ export interface ServerInstance<TSessionManager> {
   host: string
   port: number
   protocol: 'ws' | 'wss'
+  /** Port for plain ws://127.0.0.1 clients on this machine: `port`, or the loopback listener's (`localWsClients`). */
+  localPort: number
   token: string
   /** Context for server-level RPC handlers (status, health, active sessions). */
   serverHandlerContext: ServerHandlerContext
@@ -377,6 +384,7 @@ export async function bootstrapServer<TSessionManager, THandlerDeps>(
     serverId: options.serverId ?? 'headless',
     serverVersion: options.serverVersion,
     tls: options.tls,
+    localWsClients: options.localWsClients,
     httpHandler: options.httpHandler,
     onClientConnected: options.onClientConnected,
     onClientDisconnected: (clientId) => {
@@ -422,6 +430,9 @@ export async function bootstrapServer<TSessionManager, THandlerDeps>(
   modelRefreshService.startAll()
 
   platform.logger.info(`Craft Agent server listening on ${wsServer.protocol}://${rpcHost}:${wsServer.port}`)
+  if (wsServer.localPort !== wsServer.port) {
+    platform.logger.info(`Desktop windows connect to ws://127.0.0.1:${wsServer.localPort}`)
+  }
 
   let stopped = false
   const stop = async (): Promise<void> => {
@@ -478,6 +489,7 @@ export async function bootstrapServer<TSessionManager, THandlerDeps>(
     host: rpcHost,
     port: wsServer.port,
     protocol: wsServer.protocol,
+    localPort: wsServer.localPort,
     token: serverToken,
     serverHandlerContext,
     stop,

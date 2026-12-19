@@ -174,6 +174,17 @@ export class SourceManager {
     this.featuresShownSlugs.clear();
   }
 
+  /** The seen markers, for the agent that replaces this one (BaseAgent.getCarryOverState). */
+  getSeenSources(): { known: string[]; featuresShown: string[] } {
+    return { known: [...this.knownSlugs], featuresShown: [...this.featuresShownSlugs] };
+  }
+
+  /** Take over the seen markers of the session's previous agent. */
+  restoreSeenSources(state: { known: string[]; featuresShown: string[] }): void {
+    for (const slug of state.known) this.knownSlugs.add(slug);
+    for (const slug of state.featuresShown) this.featuresShownSlugs.add(slug);
+  }
+
   // ============================================================
   // Source State Formatting
   // ============================================================

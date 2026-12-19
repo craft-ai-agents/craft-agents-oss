@@ -6,6 +6,7 @@ export interface ListSessionsArgs {
   status?: string;
   label?: string;
   search?: string;
+  archived?: boolean;
   sortBy?: 'recent' | 'name' | 'status';
   limit?: number;
   offset?: number;
@@ -24,6 +25,7 @@ export async function handleListSessions(
       status: args.status,
       label: args.label,
       search: args.search,
+      archived: args.archived,
       sortBy: args.sortBy,
       limit: args.limit,
       offset: args.offset,

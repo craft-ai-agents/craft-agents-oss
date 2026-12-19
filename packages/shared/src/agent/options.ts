@@ -298,32 +298,39 @@ export function getDefaultOptions(envOverrides?: Record<string, string>, connect
     // Repair corrupted ~/.claude.json before the SDK subprocess reads it
     ensureClaudeConfig();
 
-    const env = buildClaudeSubprocessEnv(envOverrides, connectionEnv);
+    return {
+        ...claudeExecutableOption(),
+        env: buildClaudeSubprocessEnv(envOverrides, connectionEnv),
+        // Inline `settings` (the compaction window) reach Claude Code in its initialize
+        // request, not on its command line, where other users of the machine can read
+        // them. Every executable Craft starts is the Claude Code shipped with this SDK
+        // (2.1.327 or newer reads them there). The SDK's default is still 'argv', and
+        // since 0.3.345 it warns (CLAUDE_SDK_SETTINGS_ARGV_DEPRECATED) when an app that
+        // sets pathToClaudeCodeExecutable, as packaged builds do, leaves this unset.
+        settingsDelivery: 'initialize',
+    };
+}
 
+/** Which native `claude` binary the SDK runs; empty = the SDK finds its own. */
+function claudeExecutableOption(): Pick<Options, 'pathToClaudeCodeExecutable'> {
     // If custom path is set (e.g., for Electron packaged build), point the SDK at it.
     // This is the native `claude` binary, not a JS file.
     if (customPathToClaudeCodeExecutable) {
-        return {
-            pathToClaudeCodeExecutable: customPathToClaudeCodeExecutable,
-            env,
-        };
+        return { pathToClaudeCodeExecutable: customPathToClaudeCodeExecutable };
     }
 
     // Standalone CLI distribution (`scripts/install.sh`) lays the per-version
     // SDK out at ~/.local/share/craft/versions/<version>/claude-agent-sdk/<binary>
     if (typeof CRAFT_AGENT_CLI_VERSION !== 'undefined' && CRAFT_AGENT_CLI_VERSION != null) {
         const baseDir = join(homedir(), '.local', 'share', 'craft', 'versions', CRAFT_AGENT_CLI_VERSION);
-        return {
-            pathToClaudeCodeExecutable: join(baseDir, 'claude-agent-sdk', nativeBinaryName()),
-            env,
-        };
+        return { pathToClaudeCodeExecutable: join(baseDir, 'claude-agent-sdk', nativeBinaryName()) };
     }
 
     // Default: let the SDK auto-discover the native binary via standard
     // node_modules resolution from `sdk.mjs`. The matching platform package
     // (e.g. `@anthropic-ai/claude-agent-sdk-darwin-arm64`) is installed via
     // optionalDependencies.
-    return { env };
+    return {};
 }
 
 /**

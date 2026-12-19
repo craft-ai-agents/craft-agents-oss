@@ -101,6 +101,21 @@ export async function verifySha256(filePath: string, expectedHash: string): Prom
 }
 
 /**
+ * Extract a zip archive. Windows hosts use the bsdtar Windows ships as System32\tar.exe, which
+ * reads zip: GitHub's windows-2025 image dropped `unzip` from PATH (image 20261207, v0.16.5
+ * release), and Expand-Archive breaks on newer PowerShell/.NET runners. Called by absolute path,
+ * since a GNU tar from Git or MSYS2 earlier on PATH can't read zip. Other hosts keep `unzip`.
+ */
+export async function extractZip(zipPath: string, destDir: string): Promise<void> {
+  if (process.platform === 'win32') {
+    const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    await $`${tar} -xf ${zipPath} -C ${destDir}`.quiet();
+    return;
+  }
+  await $`unzip -o ${zipPath} -d ${destDir}`.quiet();
+}
+
+/**
  * Download and verify Bun binary
  * Uses curl for downloads (more reliable in CI than fetch + Bun.write)
  */
@@ -153,7 +168,7 @@ export async function downloadBun(config: BuildConfig): Promise<void> {
 
     // Extract
     console.log('  Extracting...');
-    await $`unzip -o ${zipPath} -d ${tempDir}`.quiet();
+    await extractZip(zipPath, tempDir);
 
     // Copy binary
     const bunBinary = platform === 'win32' ? 'bun.exe' : 'bun';
@@ -247,8 +262,7 @@ export async function downloadUv(config: BuildConfig): Promise<void> {
     mkdirSync(extractDir, { recursive: true });
 
     if (uvDownload.endsWith('.zip')) {
-      // Same extractor as the Bun download; Expand-Archive breaks on newer PowerShell/.NET runners.
-      await $`unzip -o ${assetPath} -d ${extractDir}`.quiet();
+      await extractZip(assetPath, extractDir);
     } else {
       await $`tar -xzf ${assetPath} -C ${extractDir}`;
     }

@@ -9,6 +9,7 @@ import { describe, it, expect, afterEach } from 'bun:test'
 import WebSocket from 'ws'
 import { WsRpcServer } from '../server'
 import { PROTOCOL_VERSION, runtimeMaxMessageBytes } from '@craft-agent/shared/protocol'
+import { handshake } from './handshake'
 
 const TEST_TOKEN = 'test-token-with-enough-entropy-to-pass'
 
@@ -24,44 +25,6 @@ function createServer(opts?: {
     validateToken: opts?.validateToken ?? (async (t) => t === TEST_TOKEN),
     maxClients: opts?.maxClients,
     serverId: 'test',
-  })
-}
-
-function handshake(url: string, token: string): Promise<{ ws: WebSocket; clientId: string; ack: Record<string, unknown> }> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url)
-    const timeout = setTimeout(() => {
-      ws.close()
-      reject(new Error('Handshake timeout'))
-    }, 5_000)
-
-    ws.on('open', () => {
-      ws.send(JSON.stringify({
-        id: crypto.randomUUID(),
-        type: 'handshake',
-        protocolVersion: PROTOCOL_VERSION,
-        token,
-      }))
-    })
-    ws.on('message', (data) => {
-      const msg = JSON.parse(data.toString())
-      if (msg.type === 'handshake_ack') {
-        clearTimeout(timeout)
-        resolve({ ws, clientId: msg.clientId, ack: msg })
-      } else if (msg.type === 'error') {
-        clearTimeout(timeout)
-        reject(new Error(`Auth error: ${msg.error?.message}`))
-        ws.close()
-      }
-    })
-    ws.on('close', (code, reason) => {
-      clearTimeout(timeout)
-      reject(new Error(`WS closed: ${code} ${reason}`))
-    })
-    ws.on('error', (err) => {
-      clearTimeout(timeout)
-      reject(err)
-    })
   })
 }
 

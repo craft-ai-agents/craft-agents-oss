@@ -113,6 +113,20 @@ export interface WsRpcServerOptions {
    * Must use Node.js HTTP callback signature (IncomingMessage, ServerResponse).
    */
   httpHandler?: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void
+  /**
+   * Clients on this machine connect with plain `ws://127.0.0.1:<localPort>` (the desktop app's
+   * windows do). When the main listener can't take them, because it serves TLS or binds an address
+   * other than 127.0.0.1 / 0.0.0.0, a second listener on 127.0.0.1 (random port) does: same
+   * handlers, clients and token, never a session cookie. Plain ws:// can't talk to a TLS listener,
+   * and a certificate issued for a host name wouldn't verify for 127.0.0.1 anyway (OSS #1201).
+   */
+  localWsClients?: boolean
+}
+
+/** Whether plain `ws://127.0.0.1` reaches a main listener with this host and TLS setting. */
+export function mainListenerServesLocalWs(host: string, tls: boolean): boolean {
+  // '::' and 'localhost' may not take IPv4 loopback connections, so they get a loopback listener too.
+  return !tls && (host === '127.0.0.1' || host === '0.0.0.0')
 }
 
 const transportLog = createLogger('ws-rpc-server')
@@ -125,6 +139,9 @@ export class WsRpcServer implements RpcServer {
   private wss: WebSocketServer | null = null
   private httpServer: HttpServer | null = null
   private httpsServer: HttpsServer | null = null
+  /** Plain listener on 127.0.0.1 for this machine's clients (`localWsClients`), when the main one can't take them. */
+  private loopbackWss: WebSocketServer | null = null
+  private _loopbackPort = 0
   private clients = new Map<string, ClientConnection>()
   private handlers = new Map<string, HandlerFn>()
   private pendingInvokes = new Map<string, PendingInvoke>()
@@ -149,6 +166,7 @@ export class WsRpcServer implements RpcServer {
   private readonly onClientConnected: WsRpcServerOptions['onClientConnected']
   private readonly onClientDisconnected: WsRpcServerOptions['onClientDisconnected']
   private readonly httpHandler: WsRpcServerOptions['httpHandler']
+  private readonly localWsClients: boolean
 
   constructor(opts?: WsRpcServerOptions) {
     this.host = opts?.host ?? '127.0.0.1'
@@ -163,11 +181,20 @@ export class WsRpcServer implements RpcServer {
     this.onClientConnected = opts?.onClientConnected
     this.onClientDisconnected = opts?.onClientDisconnected
     this.httpHandler = opts?.httpHandler
+    this.localWsClients = opts?.localWsClients ?? false
   }
 
   /** The actual port the server is listening on (available after listen()). */
   get port(): number {
     return this._port
+  }
+
+  /**
+   * The port for plain `ws://127.0.0.1` clients on this machine (available after listen()): the
+   * loopback listener's when there is one (`localWsClients`), else the main port.
+   */
+  get localPort(): number {
+    return this.loopbackWss ? this._loopbackPort : this._port
   }
 
   /** The protocol the server is using: 'wss' when TLS is configured, 'ws' otherwise. */
@@ -266,6 +293,17 @@ export class WsRpcServer implements RpcServer {
   // -------------------------------------------------------------------------
 
   async listen(): Promise<void> {
+    await this.listenMain()
+    if (!this.localWsClients || mainListenerServesLocalWs(this.host, !!this.tlsOptions)) return
+    try {
+      await this.listenLoopback()
+    } catch (err) {
+      this.close()
+      throw err
+    }
+  }
+
+  private listenMain(): Promise<void> {
     return new Promise((resolve, reject) => {
       if (this.tlsOptions) {
         // TLS mode: create HTTPS server, attach WebSocketServer to it.
@@ -339,6 +377,26 @@ export class WsRpcServer implements RpcServer {
     })
   }
 
+  private listenLoopback(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: NODE_WS_MAX_MESSAGE_BYTES })
+      this.loopbackWss = wss
+      wss.on('listening', () => {
+        const addr = wss.address()
+        if (typeof addr === 'object' && addr) {
+          this._loopbackPort = addr.port
+        }
+        resolve()
+      })
+      wss.on('error', (err) => {
+        transportLog.error('Loopback listener error', { error: err.message })
+        reject(err)
+      })
+      // Token only: a session cookie belongs to the WebUI on the main listener.
+      wss.on('connection', (ws) => this.onConnection(ws, null))
+    })
+  }
+
   close(): void {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer)
@@ -363,6 +421,8 @@ export class WsRpcServer implements RpcServer {
     this.disconnectedClients.clear()
     this.wss?.close()
     this.wss = null
+    this.loopbackWss?.close()
+    this.loopbackWss = null
     this.httpServer?.close()
     this.httpServer = null
     this.httpsServer?.close()
