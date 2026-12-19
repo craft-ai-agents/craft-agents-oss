@@ -112,6 +112,18 @@ function findLastFinalMessageId(messages: Message[]): string | undefined {
 }
 
 /**
+ * Whether a session holds any conversation content, judged from metadata only.
+ *
+ * `lastFinalMessageId` alone is not enough: a session whose last turn was
+ * aborted (timeout, Stop, crash) can have user messages and no final assistant
+ * message, and `name` may not be set yet. Such a session must never be treated
+ * as empty, or the navigate-away cleanup deletes real work without confirmation.
+ */
+export function sessionHasContent(meta: SessionMeta): boolean {
+  return Boolean(meta.lastFinalMessageId || meta.name || meta.preview || meta.lastMessageRole)
+}
+
+/**
  * Extract metadata from a full session object
  */
 export function extractSessionMeta(session: Session): SessionMeta {

@@ -50,6 +50,7 @@ import {
   forceSessionMessagesReloadAtom,
   backgroundTasksAtomFamily,
   extractSessionMeta,
+  sessionHasContent,
   windowWorkspaceIdAtom,
   type SessionMeta,
   type BackgroundTask,
@@ -1247,8 +1248,8 @@ export default function App() {
       // (closures would retain the full sessions array with all messages)
       const metaMap = store.get(sessionMetaMapAtom)
       const meta = metaMap.get(sessionId)
-      // Session is empty if it has no lastFinalMessageId (no assistant responses) and no name (set on first user message)
-      const isEmpty = !meta || (!meta.lastFinalMessageId && !meta.name)
+      // Session is empty only if it holds no conversation content at all (see sessionHasContent)
+      const isEmpty = !meta || !sessionHasContent(meta)
 
       if (!isEmpty) {
         const confirmed = await window.electronAPI.showDeleteSessionConfirmation(meta?.name || 'Untitled')
