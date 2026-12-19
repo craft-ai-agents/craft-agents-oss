@@ -1,3 +1,4 @@
+import { withTimeout } from '../utils/async.ts';
 import type {
   BrowserConsoleArgs,
   BrowserDownloadsArgs,
@@ -51,6 +52,8 @@ export const PASSWORD_FILL_MARKER = 'Filled password field';
  */
 export const PASSWORD_TEXT_MARKER = 'Entered text into a password field';
 
+const EVALUATE_TIMEOUT_MS = 60_000;
+
 export function getBrowserToolHelp(): string {
   return [
     'browser_tool command help',
@@ -84,7 +87,7 @@ export function getBrowserToolHelp(): string {
     '  scroll <up|down|left|right> [amount]',
     '  back',
     '  forward',
-    '  evaluate <expression>',
+    `  evaluate <expression>                          wait up to ${EVALUATE_TIMEOUT_MS / 1000}s for the result`,
     '  focus [windowId]                               focus existing browser window (no new window)',
     '  windows',
     '  release [windowId|all]                         dismiss agent overlay (user keeps browsing)',
@@ -1721,7 +1724,11 @@ async function executeSingleCommand(args: {
   if (cmd === 'evaluate') {
     const expression = parts.slice(1).join(' ').trim();
     if (!expression) throw new Error('evaluate requires an expression. Example: evaluate document.title');
-    const result = await fns.evaluate(expression);
+    const result = await withTimeout(
+      fns.evaluate(expression),
+      EVALUATE_TIMEOUT_MS,
+      `Browser evaluate timed out after ${EVALUATE_TIMEOUT_MS / 1000} seconds. The page script may still be running. Check page state before retrying.`,
+    );
     const type = Array.isArray(result) ? 'array' : (result === null ? 'null' : typeof result);
 
     let rendered: string;
