@@ -109,10 +109,11 @@ if (isClientOnly) {
   // whichever server owns the workspace (local or remote).
 
   const wsPort: number = ipcRenderer.sendSync('__get-ws-port')
+  const wsProtocol: 'ws' | 'wss' = ipcRenderer.sendSync('__get-ws-protocol')
   const wsToken: string = ipcRenderer.sendSync('__get-ws-token')
   const workspaceId: string = ipcRenderer.sendSync('__get-workspace-id')
 
-  const localClient = new WsRpcClient(`ws://127.0.0.1:${wsPort}`, {
+  const localClient = new WsRpcClient(`${wsProtocol}://127.0.0.1:${wsPort}`, {
     token: wsToken,
     workspaceId,
     webContentsId,
