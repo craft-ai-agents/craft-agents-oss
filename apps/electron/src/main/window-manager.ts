@@ -3,6 +3,8 @@ import { i18n } from '@craft-agent/shared/i18n'
 import { windowLog } from './logger'
 import { buildContextMenuTemplate } from './context-menu'
 import { applyDefaultZoom } from './zoom'
+import { focusAppWindow } from './window-visibility'
+import { hideLastWindowToTray } from './windows-tray'
 import { join, resolve, sep } from 'path'
 import { existsSync } from 'fs'
 import { release } from 'os'
@@ -588,7 +590,7 @@ export class WindowManager {
   }
 
   /**
-   * Force close window by webContents.id (bypasses close event interception).
+   * Finish a renderer-confirmed close without re-entering close event interception.
    * Used when renderer confirms the close action (no modals to close).
    */
   forceCloseWindow(webContentsId: number): void {
@@ -601,8 +603,8 @@ export class WindowManager {
 
     const managed = this.windows.get(webContentsId)
     if (managed && !managed.window.isDestroyed()) {
-      // Remove close listener temporarily to avoid infinite loop,
-      // then destroy the window directly
+      // Explicit quit and update installation must never be redirected to the tray.
+      if (hideLastWindowToTray(managed.window, this.getAllWindows().length, this.isAppQuitting)) return
       managed.window.destroy()
     }
   }
@@ -678,10 +680,7 @@ export class WindowManager {
   focusOrCreateWindow(workspaceId: string): BrowserWindow {
     const existing = this.getWindowByWorkspace(workspaceId)
     if (existing) {
-      if (existing.isMinimized()) {
-        existing.restore()
-      }
-      existing.focus()
+      focusAppWindow(existing)
       return existing
     }
     return this.createWindow({ workspaceId })

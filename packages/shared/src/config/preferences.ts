@@ -46,6 +46,8 @@ export interface UserPreferences {
    * display setting, so it lives here and never on a remote server. Not exposed to the agent.
    */
   defaultZoomLevel?: number;
+  /** Per-device Windows desktop preference. Off by default. */
+  closeToTray?: boolean;
   /**
    * Internal: Crafty, the system-wide helper (Settings → App → Crafty; macOS, desktop only).
    * A per-device switch maintained by the Electron main process (`crafty:setEnabled` IPC), so it

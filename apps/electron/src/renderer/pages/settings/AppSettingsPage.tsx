@@ -97,6 +97,9 @@ export default function AppSettingsPage() {
 
   // Notifications state
   const [notificationsEnabled, setNotificationsEnabled] = useState(true)
+  const [closeToTray, setCloseToTray] = useState<boolean>()
+  const [savingTray, setSavingTray] = useState(false)
+  const [trayError, setTrayError] = useState(false)
 
   // Power state
   const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(false)
@@ -154,6 +157,29 @@ export default function AppSettingsPage() {
     await window.electronAPI.setNotificationsEnabled(enabled)
   }, [])
 
+  // The preference belongs to this device and can be changed in another window.
+  useEffect(() => {
+    const get = window.electronAPI.getCloseToTray
+    if (!get) return
+    const refresh = () => get().then(setCloseToTray).catch(() => setTrayError(true))
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [])
+
+  const handleCloseToTrayChange = async (enabled: boolean) => {
+    if (!window.electronAPI.setCloseToTray) return
+    setSavingTray(true)
+    try {
+      setCloseToTray(await window.electronAPI.setCloseToTray(enabled))
+      setTrayError(false)
+    } catch {
+      setTrayError(true)
+    } finally {
+      setSavingTray(false)
+    }
+  }
+
   const handleKeepAwakeEnabledChange = useCallback(async (enabled: boolean) => {
     setKeepAwakeEnabled(enabled)
     await window.electronAPI.setKeepAwakeWhileRunning(enabled)
@@ -205,8 +231,6 @@ export default function AppSettingsPage() {
       description={t("settings.app.description")}
       actions={<HeaderMenu route={routes.view.settings('app')} helpFeature="app-settings" />}
     >
-      {/* Notifications · Power · Tools: one card. Each toggle names itself, so three one-row cards
-          under three headings only added boxes (HIG Simplicity: group by layout, not containers). */}
       <SettingsCard>
         <SettingsToggle
           label={t("settings.notifications.desktopNotifications")}
@@ -214,6 +238,16 @@ export default function AppSettingsPage() {
           checked={notificationsEnabled}
           onCheckedChange={handleNotificationsEnabledChange}
         />
+        {window.electronAPI.getCloseToTray && (
+          <SettingsToggle
+            label={t("settings.app.closeToTray")}
+            description={t("settings.app.closeToTrayDesc")}
+            note={trayError ? t("settings.app.closeToTrayError") : undefined}
+            checked={closeToTray ?? false}
+            disabled={savingTray || closeToTray === undefined}
+            onCheckedChange={handleCloseToTrayChange}
+          />
+        )}
         <SettingsToggle
           label={t("settings.power.keepScreenAwake")}
           description={t("settings.power.keepScreenAwakeDesc")}

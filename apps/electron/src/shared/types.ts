@@ -298,6 +298,9 @@ export interface ElectronAPI {
   getDefaultZoomLevel?(): Promise<number>
   /** Saves and applies the default zoom; resolves to the stored (snapped) level. */
   setDefaultZoomLevel?(level: number): Promise<number>
+  /** Keep the last window running in the system tray (Windows desktop only). */
+  getCloseToTray?(): Promise<boolean>
+  setCloseToTray?(enabled: boolean): Promise<boolean>
   /** Crafty, the system-wide helper (Electron on macOS only; see `shared/crafty.ts`). */
   crafty?: import('./crafty').CraftyApi
   invokeOnServer(url: string, token: string, channel: string, ...args: any[]): Promise<any>

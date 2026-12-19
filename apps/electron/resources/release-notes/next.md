@@ -4,6 +4,8 @@ This file accumulates release notes for the next unreleased version. PRs that ad
 
 ## Features
 
+- On Windows, turn on **Close to system tray** in Settings → App to keep tasks running after you close the last window. Click the tray icon to return or right-click it to quit.
+
 ## Improvements
 
 ## Bug Fixes
