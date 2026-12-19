@@ -36,6 +36,7 @@
 
 import type { BrowserWindow } from 'electron'
 import { mainLog } from './logger'
+import { focusAppWindow } from './window-visibility'
 import type { WindowManager } from './window-manager'
 import { RPC_CHANNELS } from '../shared/types'
 import type { EventSink } from '@craft-agent/server-core/transport'
@@ -307,11 +308,7 @@ export async function handleDeepLink(
       return { success: false, error: 'No active window to navigate' }
     }
 
-    // Focus the window
-    if (window.isMinimized()) {
-      window.restore()
-    }
-    window.focus()
+    focusAppWindow(window)
   }
 
   // 2. Wait for window to be ready (renderer loaded)

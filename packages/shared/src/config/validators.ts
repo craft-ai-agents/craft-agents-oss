@@ -133,6 +133,7 @@ export const UserPreferencesSchema = z.object({
   uiLanguage: z.enum([...SUPPORTED_LANGUAGE_CODES] as [LanguageCode, ...LanguageCode[]]).optional(),
   // Internal: Appearance → Default zoom, in percent. Not user-editable.
   defaultZoomLevel: z.number().positive().optional(),
+  closeToTray: z.boolean().optional(),
   // Internal: Settings → App → Crafty (per device). Not user-editable.
   craftyEnabled: z.boolean().optional(),
   craftyTarget: z.object({ workspaceId: z.string(), sessionId: z.string() }).optional(),

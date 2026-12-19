@@ -447,6 +447,12 @@ async function runSourceOAuth(args: SourceOAuthArgs, signal: AbortSignal): Promi
 ;(api as ElectronAPI).removeWorkspace = (workspaceId: string) => ipcRenderer.invoke('workspace:remove', workspaceId)
 ;(api as ElectronAPI).getDefaultZoomLevel = () => ipcRenderer.invoke('zoom:getDefault')
 ;(api as ElectronAPI).setDefaultZoomLevel = (level: number) => ipcRenderer.invoke('zoom:setDefault', level)
+
+if (process.platform === 'win32') {
+  const desktop = api as ElectronAPI
+  desktop.getCloseToTray = () => ipcRenderer.invoke('tray:getCloseToTray')
+  desktop.setCloseToTray = enabled => ipcRenderer.invoke('tray:setCloseToTray', enabled)
+}
 // Crafty (macOS): direct IPC to the main-process controller, never to a remote server.
 // The window-only calls are refused by main for any window but the Crafty window.
 const crafty: CraftyApi = {

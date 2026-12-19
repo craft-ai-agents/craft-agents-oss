@@ -11,6 +11,7 @@ import { Notification, app, BrowserWindow, nativeImage } from 'electron'
 import { join } from 'path'
 import { readFileSync } from 'fs'
 import { mainLog } from './logger'
+import { focusAppWindow } from './window-visibility'
 import { RPC_CHANNELS } from '../shared/types'
 import type { WindowManager } from './window-manager'
 import type { EventSink } from '@craft-agent/server-core/transport'
@@ -99,11 +100,7 @@ function handleNotificationClick(workspaceId: string, sessionId: string): void {
   }
 
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-    // Focus the window
-    if (window.isMinimized()) {
-      window.restore()
-    }
-    window.focus()
+    focusAppWindow(window)
 
     // Send navigation event to renderer to open the session.
     // Prefer a single-client target to avoid cross-window navigation side effects.

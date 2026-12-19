@@ -61,6 +61,8 @@ import { setupI18n, i18n, SUPPORTED_LANGUAGE_CODES, type LanguageCode } from '@c
 import { getPersistedUiLanguage, setPersistedUiLanguage } from '@craft-agent/shared/config'
 import { CONFIG_DIR } from '@craft-agent/shared/config/paths'
 import { registerDefaultZoomIpc } from './zoom'
+import { focusAppWindow } from './window-visibility'
+import { registerWindowsTray } from './windows-tray'
 setupI18n()
 const persistedUiLanguage = getPersistedUiLanguage()
 if (persistedUiLanguage) {
@@ -314,9 +316,7 @@ if (!gotTheLock) {
       // No deep link - just focus the first window
       const windows = windowManager.getAllWindows()
       if (windows.length > 0) {
-        const win = windows[0].window
-        if (win.isMinimized()) win.restore()
-        win.focus()
+        focusAppWindow(windows[0].window)
       }
     }
   })
@@ -462,6 +462,9 @@ app.whenReady().then(async () => {
     // Skip server-side initialization (SessionManager, model refresh, platform injection).
     const isClientOnly = !!process.env.CRAFT_SERVER_URL
     const isHeadless = !!process.env.CRAFT_HEADLESS
+    if (!isHeadless && process.platform === 'win32') {
+      registerWindowsTray(() => windows.getAllWindows().map(managed => managed.window))
+    }
 
     if (isClientOnly) {
       mainLog.info(`Client-only mode: CRAFT_SERVER_URL=${process.env.CRAFT_SERVER_URL} (server initialization skipped)`)
