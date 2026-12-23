@@ -86,12 +86,7 @@ export function handleComplete(
     })
   }
 
-  // Clear isQueued from any user messages once the turn completes. Pi's steer
-  // path never emits a 'processing' status update to clear it (the message is
-  // injected mid-stream and absorbed into the current response), so this is
-  // the natural place to drop the indicator. Claude's queued path has already
-  // cleared via the 'processing' status update before this fires; this is
-  // a safe no-op for that case.
+  // Clear any remaining queue indicators when the turn completes.
   const hasQueuedUserBubbles = updatedMessages.some(m => m.role === 'user' && m.isQueued)
   if (hasQueuedUserBubbles) {
     updatedMessages = updatedMessages.map(m =>
@@ -566,24 +561,18 @@ export function handleUserMessage(
     )
   )
 
+  // An accepted steer can still come back as queued if the agent never consumed it.
+  // Reserve false for replay in progress so only that transition rejects a late queued event.
+  const isQueued = status === 'accepted' ? undefined : status === 'queued'
   let updatedMessages: Message[]
 
   if (existingIndex >= 0) {
     const existingMessage = session.messages[existingIndex]
 
-    // Event sequence protection: don't regress from 'processing' back to 'queued'
-    // This handles out-of-order events (e.g., 'processing' arrives before 'queued')
     if (status === 'queued' && existingMessage.isQueued === false) {
-      // Already progressed past queued state, ignore this late 'queued' event
       return { state, effects: [] }
     }
 
-    // Update existing message — clear isPending, set isQueued based on status.
-    //
-    // - 'queued'     → isQueued = true  (Claude path: backend queued for re-send)
-    // - 'processing' → isQueued = false (queued message is now actually running)
-    // - 'accepted'   → isQueued = false (Pi steer path: agent has the message)
-    //
     // A queued message is re-stamped by SessionManager when replay starts so it
     // sorts after the prior turn's final assistant response. Apply that canonical
     // timestamp on the processing transition; otherwise the already-mounted
@@ -601,7 +590,7 @@ export function handleUserMessage(
           ...m,
           ...(status === 'processing' ? { timestamp: message.timestamp } : {}),
           isPending: false,
-          isQueued: status === 'queued',
+          isQueued,
         }
       }
       return m
@@ -611,7 +600,7 @@ export function handleUserMessage(
     const newMessage: Message = {
       ...message,
       isPending: false,
-      isQueued: status === 'queued',
+      isQueued,
     }
     updatedMessages = [...session.messages, newMessage]
   }

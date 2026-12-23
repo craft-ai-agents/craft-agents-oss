@@ -31,6 +31,22 @@ function processingEvent(timestamp: number): UserMessageEvent {
 }
 
 describe('handleUserMessage queued replay', () => {
+  it('only marks an accepted steer queued if the server recovers it for replay', () => {
+    const event = processingEvent(200)
+    const pending = makeState([
+      { ...event.message, id: event.optimisticMessageId, isPending: true },
+    ])
+
+    const accepted = handleUserMessage(pending, { ...event, status: 'accepted' })
+    const message = accepted.state.session.messages[0]
+    expect(message.isPending).toBe(false)
+    expect(message.isQueued).toBeFalsy()
+
+    const recovered = handleUserMessage(accepted.state, { ...event, status: 'queued' })
+    expect(recovered.state.session.messages).toHaveLength(1)
+    expect(recovered.state.session.messages[0].isQueued).toBe(true)
+  })
+
   it('applies the canonical replay timestamp without replacing the optimistic id', () => {
     const state = makeState([
       {
