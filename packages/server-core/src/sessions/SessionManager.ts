@@ -2052,19 +2052,17 @@ export class SessionManager implements ISessionManager {
    *    Cached in `remoteBpms` so repeat lookups don't allocate.
    * 3. `null` when there's neither a local BPM nor an RPC server.
    */
-  getBrowserPaneManagerForSession(sid: string): IBrowserPaneManager | null {
+  getBrowserPaneManagerForSession(sid: string, workspaceId = this.sessions.get(sid)?.workspace.id): IBrowserPaneManager | null {
     if (this.browserPaneManager) return this.browserPaneManager
     if (!this.rpcServer) return null
 
     const cached = this.remoteBpms.get(sid)
     if (cached) return cached
 
-    const session = this.sessions.get(sid)
-    if (!session) return null
-
+    if (!workspaceId) return null
     const bridge = new RemoteBrowserPaneManager({
       sessionId: sid,
-      workspaceId: session.workspace.id,
+      workspaceId,
       rpcServer: this.rpcServer,
       getHostClient: () => this.getBrowserHostClient(sid),
     })
@@ -3818,6 +3816,9 @@ export class SessionManager implements ISessionManager {
                 m.autoRetryTimer = undefined
               }
               if (m) m.autoRetryPending = undefined
+              // Locking the connection can queue a save that would recreate the deleted branch.
+              sessionPersistenceQueue.cancel(id)
+              this.remoteBpms.delete(id)
               this.sessions.delete(id)
             },
             deleteStoredSession,
@@ -4594,7 +4595,9 @@ export class SessionManager implements ISessionManager {
       })
       if (this.browserPaneManager || this.rpcServer) {
         const sid = managed.id
-        const bpm = this.getBrowserPaneManagerForSession(sid)
+        // A branch runs preflight before it joins this.sessions.
+        const workspaceId = managed.workspace.id
+        const bpm = this.getBrowserPaneManagerForSession(sid, workspaceId)
         if (!bpm) {
           throw new Error('Browser pane manager unavailable despite passing the gate — this is a bug.')
         }
@@ -4603,7 +4606,6 @@ export class SessionManager implements ISessionManager {
           bpmKind: this.browserPaneManager === bpm ? 'local' : 'remote',
         })
 
-        const workspaceId = managed.workspace.id
         const resolveSessionBrowserInstance = async (toolName: string, options?: { show?: boolean }): Promise<string> => {
           const instanceId = await bpm.createForSessionAsync(sid, {
             show: options?.show ?? false,
