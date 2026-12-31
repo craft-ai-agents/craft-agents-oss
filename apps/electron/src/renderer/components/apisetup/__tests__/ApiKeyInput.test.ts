@@ -105,7 +105,7 @@ describe('resolveCustomEndpointPayload', () => {
   it('routes branded openai-compat presets through openai-completions regardless of toggle', () => {
     expect(resolveCustomEndpointPayload({
       activePreset: 'manifest',
-      baseUrl: 'https://app.manifest.build/v1',
+      baseUrl: 'http://localhost:2099/v1',
       customApi: 'anthropic-messages',
       brandedOpenAiCompatPresets: BRANDED,
       fallbackPiAuthProvider: undefined,
